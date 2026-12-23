@@ -9,7 +9,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tipsOff, autoEndOff, endTurn as endTurnTap, GUARD_WAIT } from './smoke-lib.mjs';
+import { tipsOff, autoEndOff, endTurn as endTurnTap, GUARD_WAIT, browserNote } from './smoke-lib.mjs';
 
 const args = process.argv.slice(2);
 const baseUrl = args.includes('--url') ? args[args.indexOf('--url') + 1] : 'http://127.0.0.1:8123/';
@@ -40,7 +40,7 @@ await context.addInitScript(tipsOff);     // (first-match tips Off: none over wh
 await context.addInitScript(autoEndOff);     // (the turn does not pass by itself: this suite taps End turn itself; tests/browser-turnflow.mjs checks the auto end)
 const page = await context.newPage();
 const consoleMessages = [];
-page.on('console', m => { if (['error', 'warning'].includes(m.type())) consoleMessages.push(`${m.type()}: ${m.text()}`); });
+page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !browserNote.test(m.text())) consoleMessages.push(`${m.type()}: ${m.text()}`); });
 page.on('pageerror', e => consoleMessages.push(`pageerror: ${e.message}`));
 page.on('requestfailed', r => consoleMessages.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 await page.route(`${CDN}**`, route => {

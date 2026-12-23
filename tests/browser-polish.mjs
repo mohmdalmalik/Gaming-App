@@ -281,6 +281,21 @@ if (only.includes('focus')) {
     await waitFor(page, () => window.__game.myTurn() && window.__game.inActionPhase() && !window.__game.handoffOpen(), null, 180000);
     check(await ev(() => !window.__game.handoffOpen()), 'Enter on its button goes on');
 
+    // --- a search's find: the card comes up a beat after its screen opens (styles.css beat-card), and then takes the focus;
+    // until it does, the keys press nothing under it
+    await ev(() => {
+      const g = window.__game, p = g.state.players[g.humanSeat()];
+      document.getElementById('btn-map').focus(); window.__took = 0;
+      g.handoff.privateFound(p, { kicker: 'You search the Lobby', title: 'You found a Lantern', cards: [{ id: 'f1', type: 'lantern' }], soft: true }, () => { window.__took++; });
+    });
+    const under = await active();
+    await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+    check(under !== 'btn-map' && !(await ev(() => window.__game.isMapOpen())), `a found card: its screen lets go of the button that had the focus at once, so Enter presses nothing under it (${under})`);
+    const took = await waitFor(page, () => document.activeElement?.id === 'btn-handoff-next', null, 5000).then(() => true, () => false);
+    check(took, `...and as the card shows, its button has the focus (${await active()})`);
+    await page.waitForTimeout(500); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+    check(await ev(() => window.__took === 1 && !window.__game.handoffOpen() && document.activeElement?.id === 'btn-map'), `Enter takes the card, once, and the focus goes back where it was (${await active()})`);
+
     // --- the private card pick, with the keyboard only
     await ev(() => {
       const g = window.__game, p = g.state.players[g.humanSeat()];

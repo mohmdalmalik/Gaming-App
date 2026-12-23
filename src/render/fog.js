@@ -2,7 +2,8 @@
 // can still be opened lies a soft, slowly drifting mist the size of a room — "an unknown room, tap to
 // explore". Several doors can lead into the same empty cell; it still gets ONE fog room
 // (fogCells in src/game/hotel.js). The fog beyond the doors of the active guest's own room is brighter,
-// with a gently pulsing gold edge and a small "Explore · 1 AP" tag; fog elsewhere is dimmer. When a door
+// with a gently breathing brass frame and a small "Explore · 1 AP" tag; fog elsewhere is dimmer. The frame shines on
+// that guest's own turn, when a tap opens the door, and rests, faint and still, on everyone else's. When a door
 // opens, its fog room fades away as the real room rises in its place.
 //
 // Cheap on the iPad: ALL the fog is one InstancedMesh (one draw call) — a few stacked, see-through
@@ -13,6 +14,7 @@
 import * as THREE from 'three';
 import { fogCells } from '../game/hotel.js';
 import { rules } from '../data/rules.js';
+import { reducedMotion } from '../motion.js';
 import { actionsWord } from '../ui/actionsWord.js';
 
 const MAX_CELLS = 64;
@@ -69,33 +71,53 @@ const FRAG = `
 uniform sampler2D uNoise;
 uniform float uTime;
 uniform float uDrift;
+uniform float uHalf;                             // half the mist's width (m)
 uniform vec3 uMist;
 uniform vec3 uDeep;
 uniform vec3 uEdge;
 uniform float uDim;
+uniform float uReady;                            // 1: your turn (the frames shine), 0: another guest's (they rest)
+uniform float uGlint;                            // 0 with Reduce Motion: no glint runs round them
 uniform vec3 uLayerAlpha;
 varying vec2 vUv;
 varying vec2 vWorld;
 varying vec4 vFog;
 void main() {
-  vec2 q = abs(vUv - 0.5) * 2.0;                 // 0 in the middle, 1 at the edge
-  float d = max(q.x, q.y);
-  float layer = vFog.z;
-  float edgeFade = 1.0 - smoothstep(0.74, 1.0, max(d, length(max(q - 0.6, 0.0)) / 0.4 * 0.98));
+  vec2 c = (vUv - 0.5) * 2.0, q = abs(c);        // 0 in the middle, 1 at the edge
+  float d = max(q.x, q.y), layer = vFog.z;
   vec2 drift = vec2(uTime * uDrift, uTime * uDrift * 0.63) * (1.0 + layer * 0.7);
-  float n1 = texture2D(uNoise, vWorld * 0.065 + drift + vFog.w).r;
-  float n2 = texture2D(uNoise, vWorld * 0.15 - drift * 1.6 + vFog.w * 1.7).r;
-  float wisp = smoothstep(0.28, 0.8, n1 * 0.62 + n2 * 0.38);
+  // two sheets of noise, the second pushed about by the first, so the mist curls and does not just slide
+  float n0 = texture2D(uNoise, vWorld * 0.05 - drift * 0.7 + vFog.w).r;
+  vec2 curl = (n0 - 0.5) * vec2(0.34, -0.28);
+  float n1 = texture2D(uNoise, vWorld * 0.07 + drift + curl + vFog.w).r;
+  float n2 = texture2D(uNoise, vWorld * 0.17 - drift * 1.7 - curl * 1.6 + vFog.w * 1.7).r;
+  float wisp = smoothstep(0.3, 0.78, n1 * 0.64 + n2 * 0.36);
+  // the rim is eaten into by the wisps: no straight edge
+  float rim = max(d, length(max(q - 0.55, 0.0)) / 0.45 * 0.97);
+  float edgeFade = 1.0 - smoothstep(0.66 + 0.2 * wisp, 1.0, rim);
   float lit = mix(uDim, 1.0, vFog.y);
-  vec3 col = mix(uDeep, uMist, wisp) * lit;
+  vec3 col = mix(uDeep, uMist, wisp * (0.75 + 0.25 * n2)) * lit;
+  col += uEdge * vFog.y * 0.05 * (1.0 - d);      // (a breath of lamplight in a room you can open now)
   float la = layer < 0.5 ? uLayerAlpha.x : layer < 1.5 ? uLayerAlpha.y : uLayerAlpha.z;
-  float a = edgeFade * mix(0.5, 1.0, wisp) * la;
-  if (layer < 0.5) {
-    // the edge of a room you can explore now: a soft gold line just inside the fog's rim, breathing
-    float rim = smoothstep(0.84, 0.885, d) * (1.0 - smoothstep(0.905, 0.95, d)) * vFog.y;
-    float pulse = 0.72 + 0.28 * sin(uTime * 2.4);
-    col = mix(col, uEdge, clamp(rim * pulse * 1.2, 0.0, 1.0));
-    a = max(a, rim * pulse);
+  float a = edgeFade * mix(0.42, 1.0, wisp) * la;
+  if (layer < 0.5 && vFog.y > 0.0) {
+    // The frame of a room you can explore now: a brass line with stepped corners and a hairline inside it, like the card
+    // backs; it breathes, and a glint runs round it.
+    vec2 m = q * uHalf;
+    float h = uHalf - 0.42, s = 0.42;
+    float box = max(max(m.x, m.y) - h, min(m.x, m.y) - (h - s));                    // < 0 inside the stepped frame
+    float inner = max(max(m.x, m.y) - (h - 0.17), min(m.x, m.y) - (h - s - 0.17));
+    float px = max(fwidth(box), 1e-4);
+    float line = 1.0 - smoothstep(0.035, 0.035 + px * 1.2, abs(box));
+    float hair = 1.0 - smoothstep(0.008, 0.008 + px * 1.2, abs(inner));
+    float bloom = exp(-abs(box) * 5.0) * 0.3;
+    float turn = atan(c.y, c.x) / 6.2831853 + 0.5;
+    float g = abs(fract(turn - uTime * 0.09) - 0.5) * 2.0;                          // 1 where the glint is
+    float glint = smoothstep(0.9, 1.0, g) * uReady * uGlint;
+    float pulse = mix(0.34, 0.78 + 0.22 * sin(uTime * 2.4), uReady);
+    float k = clamp(max(line, max(hair * 0.55, bloom)) * pulse + line * glint * 0.6, 0.0, 1.0) * vFog.y;
+    col = mix(col, uEdge * (1.0 + 0.5 * glint), clamp(k * 1.15, 0.0, 1.0));
+    a = max(a, k);
   }
   gl_FragColor = vec4(col, a * vFog.x);
   #include <colorspace_fragment>
@@ -115,10 +137,12 @@ export function createFog(scene, camera, cfg) {
       uNoise: { value: noiseTexture() },
       uTime: { value: 0 },
       uDrift: { value: F.drift },
+      uHalf: { value: F.size / 2 },
       uMist: { value: new THREE.Color(F.mist) },
       uDeep: { value: new THREE.Color(F.deep) },
       uEdge: { value: new THREE.Color(F.edge) },
       uDim: { value: F.dim },
+      uReady: { value: 1 }, uGlint: { value: 1 },
       uLayerAlpha: { value: new THREE.Vector3(...[0, 1, 2].map(i => F.layers[i]?.alpha ?? 0)) },
     },
     transparent: true, depthWrite: false, toneMapped: false,
@@ -143,8 +167,12 @@ export function createFog(scene, camera, cfg) {
     mesh,
     // Every frame, before the render. `player`: the active guest (their room's doors are the ones they
     // can open now). `held(x, z)`: whether a room just opened is still waiting there for its model (roomView.js
-    // hold): its mist stays, dimmed, with no gold edge and no tag, and clears as the room rises.
-    update(floor, player, { time = 0, dt = 0, held = null } = {}) {
+    // hold): its mist stays, dimmed, with no gold edge and no tag, and clears as the room rises. `ready`: it is their
+    // turn and they can act now.
+    update(floor, player, { time = 0, dt = 0, held = null, ready = true } = {}) {
+      const r = mat.uniforms.uReady;
+      mat.uniforms.uGlint.value = reducedMotion() ? 0 : 1;
+      r.value = instant ? +ready : r.value + Math.sign(+ready - r.value) * Math.min(Math.abs(+ready - r.value), dt / 0.5);
       if (floor.version !== version) { version = floor.version; cells = fogCells(floor); }
       here = player?.alive ? player.currentRoom : null;
       for (const c of cells.values()) {

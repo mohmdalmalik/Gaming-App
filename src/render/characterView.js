@@ -15,8 +15,27 @@ import { createPossessedEyes } from './possessedLook.js';
 import { loadBase, createAvatarModel, GAME_RIM } from './avatar.js';
 import { enlargeEyes } from './avatarParts.js';
 import { LOOK_LABELS, genderOf, geometryKey, item, lookOf } from '../data/wardrobe.js';
+import { damp } from '../smooth.js';
+import { reducedMotion } from '../motion.js';
 
 const gltfLoader = new GLTFLoader();
+
+// Small movements on top of the clips, each a curve over its length (s): `lean` (radians, forward +), `nod` (the head,
+// down +), `step` (m, forward +) and `hop` (m). The same for every guest; which guest plays which goes by public events and,
+// on the player's own figure, by what they just did themselves (main.js).
+const bump = (t, a, b) => (t <= a || t >= b ? 0 : Math.sin(Math.PI * (t - a) / (b - a)));
+const GESTURES = {
+  search: { secs: 1.15, at: t => ({ lean: 0.2 * bump(t, 0, 1.15) + 0.05 * Math.sin(t * 13) * bump(t, 0.2, 1), nod: 0.35 * bump(t, 0.05, 1.1), step: 0, hop: 0 }) },
+  reach: { secs: 0.7, at: t => ({ lean: 0.13 * bump(t, 0, 0.7), nod: 0.08 * bump(t, 0, 0.6), step: 0.05 * bump(t, 0, 0.7), hop: 0 }) },
+  strike: { secs: 0.55, at: t => ({ lean: -0.1 * bump(t, 0, 0.18) + 0.3 * bump(t, 0.12, 0.55), nod: 0, step: -0.05 * bump(t, 0, 0.18) + 0.3 * bump(t, 0.12, 0.55), hop: 0 }) },
+  hurt: { secs: 0.6, at: t => ({ lean: -0.26 * bump(t, 0, 0.5) + 0.04 * Math.sin(t * 40) * bump(t, 0, 0.35), nod: 0.2 * bump(t, 0, 0.6), step: -0.14 * bump(t, 0, 0.55), hop: 0.03 * bump(t, 0, 0.2) }) },
+  cheer: { secs: 0.7, at: t => ({ lean: -0.05 * bump(t, 0, 0.7), nod: -0.12 * bump(t, 0, 0.7), step: 0, hop: 0.13 * bump(t, 0.05, 0.4) + 0.04 * bump(t, 0.4, 0.65) }) },
+  nod: { secs: 0.8, at: t => ({ lean: 0.05 * bump(t, 0, 0.8), nod: 0.22 * bump(t, 0, 0.38) + 0.14 * bump(t, 0.38, 0.75), step: 0, hop: 0 }) },
+};
+const CHEST = 1.02;           // a guest lying down: how far their chest is from their feet (m)
+const HEAD_TURN = 1.05;      // how far a head turns off the shoulders (rad); something further round than BEHIND is not looked at
+const BEHIND = 2.3;
+const _delta = new THREE.Quaternion(), _euler = new THREE.Euler();
 
 // Boxes hanging down from their pivot (limbs) and standing up from it (torso parts).
 const boxDown = new THREE.BoxGeometry(1, 1, 1); boxDown.translate(0, -0.5, 0);
@@ -158,6 +177,7 @@ export function createCharacterView(playerDef, cfg, scene) {
       body.add(model.root);
       eyes = { set: v => model.setPossessed(v), get on() { return model.eyes.on; } };
       eyes.set(possessedWanted);
+      bones.clear();
       strideLength = base.strideLength * guestScale;   // (the bigger figure's step is as much bigger: no sliding feet)
       headY = base.height > 0.8 && base.height < 2.4 ? base.height * guestScale : headY;
       marker.position.y = headY + c.markerHeight;
@@ -330,15 +350,16 @@ export function createCharacterView(playerDef, cfg, scene) {
     }
   }
 
-  // Blood pool, revealed on death.
-  const bloodMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#6b0f12'), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
-  const blood = new THREE.Group();
-  for (const [bx, bz, r] of [[0, 0.15, 0.5], [0.28, 0.35, 0.28], [-0.22, 0.45, 0.22]]) {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 16), bloodMat);
-    disc.rotation.x = -Math.PI / 2;
-    disc.position.set(bx, 0.03, bz);
-    blood.add(disc);
+  // The pool under a guest who has died: one rounded blot below the chest (they fall on their back, so behind their feet).
+  // It spreads slowly once they lie there.
+  const bloodGeo = new THREE.CircleGeometry(0.62, 40);
+  bloodGeo.rotateX(-Math.PI / 2);
+  for (let i = 1, p = bloodGeo.attributes.position; i < p.count; i++) {
+    const a = Math.atan2(p.getZ(i), p.getX(i)), k = 0.88 + 0.09 * Math.sin(3 * a + 1.1) + 0.06 * Math.sin(5 * a + 2.6);
+    p.setXYZ(i, p.getX(i) * k, 0, p.getZ(i) * k * 1.1);
   }
+  const blood = new THREE.Mesh(bloodGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color('#5c0c10'), transparent: true, opacity: 0.88, depthWrite: false, toneMapped: false }));
+  blood.position.set(0.06, 0.03, -CHEST);
   blood.visible = false;
   group.add(blood);
 
@@ -350,6 +371,50 @@ export function createCharacterView(playerDef, cfg, scene) {
 
   let phase = 0;
   let amp = 0;     // placeholder: 0 = standing, 1 = full walk cycle
+  // The movements on top of the clips: the look (the head's turn and dip wanted), the lean of a walk, a gesture under way.
+  // (A clip writes a bone only when its value changes, so what the clip last left each bone at is kept, and the look is
+  // added to that, never to itself.)
+  const want = { yaw: 0, dip: 0 }, now = { yaw: 0, dip: 0, lean: 0, roll: 0 };
+  const sp = { yaw: { v: 0 }, dip: { v: 0 }, lean: { v: 0 }, roll: { v: 0 } };
+  let lastPace = 0, gesture = null;
+  let fall = 1, spread = 1, seen = false;       // a death: how far the fall has gone, and the pool; whether this figure has been drawn alive yet
+  function layDown() {
+    const k = fall * fall, thud = fall > 0.78 ? Math.sin((fall - 0.78) / 0.22 * Math.PI) * 0.05 : 0;       // (they topple, gathering speed, and settle)
+    body.rotation.set(-Math.PI / 2 * Math.min(1, k * 1.55) + thud, 0, 0.15 * k);
+    body.position.set(0, 0.12 * Math.min(1, k * 1.55), 0);
+    blood.scale.setScalar(Math.max(0.01, 1 - (1 - spread) ** 3));
+    shadow.position.z = -CHEST * 0.85 * k;                    // (its shadow goes down with it)
+    shadow.scale.set(0.95 + 0.25 * k, 1, 0.95 + 1.2 * k);
+  }
+  const bones = new Map();      // bone -> { base, set }
+  function turnBone(bone, x, y) {
+    if (!bone) return;
+    let b = bones.get(bone);
+    if (!b) bones.set(bone, b = { base: bone.quaternion.clone(), set: bone.quaternion.clone() });
+    if (!bone.quaternion.equals(b.set)) b.base.copy(bone.quaternion);
+    bone.quaternion.copy(b.base).multiply(_delta.setFromEuler(_euler.set(x, y, 0, 'YXZ')));
+    b.set.copy(bone.quaternion);
+  }
+  // Every frame while alive: `group` is already where the guest stands, facing their way.
+  function carry(mover, dt) {
+    const calm = reducedMotion(), pace = mover.pace || 0;
+    const push = dt > 0 ? (pace - lastPace) / dt : 0; lastPace = pace;
+    const lim = (v, k) => Math.max(-k, Math.min(k, v));
+    now.lean = damp(now.lean, calm ? 0 : lim(push * 0.011, 0.075) + lim(pace * 0.008, 0.03), sp.lean, 0.12, dt);
+    now.roll = damp(now.roll, calm ? 0 : lim((mover.turning || 0) * pace * 0.004, 0.075), sp.roll, 0.13, dt);
+    now.yaw = damp(now.yaw, want.yaw, sp.yaw, 0.17, dt, 7);
+    now.dip = damp(now.dip, want.dip, sp.dip, 0.2, dt);
+    let g = null;
+    if (gesture) { gesture.t += dt; if (gesture.t >= gesture.def.secs) gesture = null; else g = gesture.def.at(gesture.t); }
+    body.rotation.set(now.lean + (g?.lean || 0), 0, -now.roll);
+    body.position.set(0, g?.hop || 0, g?.step || 0);
+    const head = model?.headBone;
+    if (head) {
+      const dip = now.dip + (g?.nod || 0);
+      turnBone(head.parent?.isBone ? head.parent : null, dip * 0.35, now.yaw * 0.35);
+      turnBone(head, dip * 0.65, now.yaw * 0.65);
+    }
+  }
   let active = false;
   let dead = false;
   let disposed = false;
@@ -388,6 +453,7 @@ export function createCharacterView(playerDef, cfg, scene) {
     // A reused view at a new table: the seat it now shows (its colour: ring and marker).
     setDef(def) {
       api.def = def;
+      seen = false;       // (one who is dead there already lies there; they do not fall again)
       ringMat.color.set(def.color);
       marker.material.color.set(def.color);
       if (def.avatar) api.setAvatar(def.avatar);
@@ -401,13 +467,12 @@ export function createCharacterView(playerDef, cfg, scene) {
       dropPlaceholder();
       scene.remove(group);
       // (the shadow, the box figure's colours and the shared geometries are shared by every view: kept)
-      ringMat.dispose(); edgeMat.dispose(); lightMat.dispose(); marker.material.dispose(); bloodMat.dispose();
-      for (const d of blood.children) d.geometry.dispose();
+      ringMat.dispose(); edgeMat.dispose(); lightMat.dispose(); marker.material.dispose(); blood.material.dispose(); bloodGeo.dispose();
       if (ownGltf) ownGltf.traverse(o => { if (o.isMesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose()); } });
     },
     // Test/debug hook: what the animation is doing (stride in use, walk weight, walk phase 0..1).
     debug() {
-      return { model: useModel, loaded: !!mixer, strideLength, walkDuration, walkW, walkPhase: walkAction ? walkAction.time / walkDuration : 0, possessedEyes: !!eyes?.on,
+      return { look: { yaw: now.yaw, dip: now.dip }, lean: now.lean, roll: now.roll, gesture: !!gesture, model: useModel, loaded: !!mixer, strideLength, walkDuration, walkW, walkPhase: walkAction ? walkAction.time / walkDuration : 0, possessedEyes: !!eyes?.on,
         avatar: avatar ? { ...avatar } : null, glasses: !!model?.glasses, standIn: !!placeholderParts,
         front: !!model && model.mesh.renderOrder === 12 && model.mesh.material.transparent,
         ring: { color: `#${ringMat.color.getHexString()}`, opacity: ringMat.opacity, edgeOpacity: edgeMat.opacity, lightOpacity: lightMat.opacity, visible: ring.visible } };
@@ -447,37 +512,55 @@ export function createCharacterView(playerDef, cfg, scene) {
       warming = !!on;
       drawFront();
     },
+    // What they look at: `yaw` off the way they face (radians; null or behind them: straight ahead), and `dip` the head down.
+    look(yaw, dip = 0) {
+      const seen = yaw != null && Math.abs(yaw) < BEHIND;
+      want.yaw = seen ? Math.max(-HEAD_TURN, Math.min(HEAD_TURN, yaw)) : 0;
+      want.dip = seen ? dip : 0;
+    },
+    // A small movement on the spot (GESTURES). None with Reduce Motion, none for the dead.
+    play(name) { const def = GESTURES[name]; if (def && !dead && !reducedMotion()) gesture = { def, t: 0 }; },
+    // Dead: on their back in a pool of blood. A guest who dies in front of you falls (`fall` runs 0 to 1); one who was dead
+    // already (a new screen, a model that arrives late) simply lies there, and so does everyone with Reduce Motion.
     setDead(v) {
+      const was = dead;
       dead = v;
+      if (was !== v) {
+        gesture = null; now.lean = now.roll = 0; sp.lean.v = sp.roll.v = 0;
+        fall = spread = v && seen && !reducedMotion() ? 0 : 1;
+      }
       drawFront();
       blood.visible = v;
       ring.visible = !v;
       marker.visible = false;
-      shadow.scale.set(v ? 1.5 : 0.95, 1, v ? 1.15 : 0.95);
-      if (useModel) {
-        if (v) {
-          walkW = 0;
-          if (walkAction) walkAction.setEffectiveWeight(0);
-          if (idleAction) idleAction.setEffectiveWeight(1);
-          if (mixer) mixer.update(0);
-          body.rotation.set(-Math.PI / 2, 0, 0.15);
-          body.position.y = 0.12;
-        } else { body.rotation.set(0, 0, 0); body.position.y = 0; }
-        return;
+      if (useModel && v) {
+        walkW = 0;
+        if (walkAction) walkAction.setEffectiveWeight(0);
+        if (idleAction) idleAction.setEffectiveWeight(1);
+        if (mixer) mixer.update(0);
       }
       if (v) {
-        body.rotation.set(-Math.PI / 2, 0, 0.15);
-        body.position.y = 0.12;
-        legs[0].rotation.x = 0.2; legs[1].rotation.x = -0.15;
-        arms[0].rotation.x = 0.5; arms[1].rotation.x = -0.4;
-      } else {
+        layDown();
+        if (!useModel) { legs[0].rotation.x = 0.2; legs[1].rotation.x = -0.15; arms[0].rotation.x = 0.5; arms[1].rotation.x = -0.4; }
+      } else if (was !== v) {
         body.rotation.set(0, 0, 0);
-        body.position.y = 0;
+        body.position.set(0, 0, 0);
+        shadow.position.z = 0;
+        shadow.scale.set(0.95, 1, 0.95);
       }
     },
     update(mover, dt) {
       group.position.set(mover.x, 0, mover.z);
-      if (dead) return;
+      if (dead) {
+        group.rotation.y = mover.heading;
+        if (spread < 1) {
+          fall = Math.min(1, fall + dt / 0.75);
+          if (fall > 0.85) spread = Math.min(1, spread + dt / 2.6);
+          layDown();
+        }
+        return;
+      }
+      seen = true;
       if (active) xrayGuest(mover.x, mover.z, headY);   // never hidden behind furniture or walls (xray.js)
       group.rotation.y = mover.heading;
 
@@ -488,14 +571,16 @@ export function createCharacterView(playerDef, cfg, scene) {
         let dist = Math.hypot(mover.x - prevX, mover.z - prevZ);
         prevX = mover.x; prevZ = mover.z;
         if (dist > strideLength * 0.5) dist = 0;
-        const target = mover.walking ? 1 : 0;
-        walkW += (target - walkW) * Math.min(1, dt * 10);
+        // (the walk comes in with the pace itself: the first and last steps are small ones)
+        const pace = mover.pace ?? (mover.walking ? 9 : 0), k = Math.min(1, pace / 1.3);
+        walkW += (k * k * (3 - 2 * k) - walkW) * Math.min(1, dt * 14);
         if (walkAction) {
           walkAction.setEffectiveWeight(walkW);
           if (dist > 0) walkAction.time = (walkAction.time + (dist / strideLength) * walkDuration) % walkDuration;
         }
         if (idleAction) idleAction.setEffectiveWeight(1 - walkW);
         if (mixer) mixer.update(dt);
+        carry(mover, dt);
         marker.rotation.y += dt * 1.5;
         return;
       }

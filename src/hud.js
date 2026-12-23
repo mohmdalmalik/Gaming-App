@@ -98,6 +98,7 @@ export function createHud(doc, cfg) {
   let portraitKey = '';       // so the panel portrait only rebuilds when it must
   let soulsKey = '';          // so the panel's souls counter only rebuilds when it must
   let lanternKey = '';        // so the Lanterns chip only touches the page when the count changes
+  const seen = { health: null, ap: null };   // what the panel's bars and pips showed last, so a change can say so
   let endLine = { own: '', shared: '' };   // End turn's second line: the guest's own words / the shared words
 
   // Top strip: one always-neutral portrait per guest, built once for the roster. Each cell: the turn flag, the
@@ -131,14 +132,14 @@ export function createHud(doc, cfg) {
       where.append(room);
       cell.append(flag, wrap, tag, name, where);
       el.cards.appendChild(cell);
-      return { cell, flag, where, room, stats, port, eye, tag, red: false, key: '' };
+      return { cell, flag, where, room, stats, port, eye, tag, red: false, key: '', hp: p.health };
     });
     roundKey = '';
   }
 
   // Health as hearts, full ones bright and empty ones dim (the text is still "♥♥♥♡", so it reads without the colour).
-  function setHearts(node, n) {
-    const full = doc.createElement('span'); full.className = 'hf'; full.textContent = '♥'.repeat(n);
+  function setHearts(node, n, hurt) {
+    const full = doc.createElement('span'); full.className = hurt ? 'hf hurt' : 'hf'; full.textContent = '♥'.repeat(n);
     const empty = doc.createElement('span'); empty.className = 'he'; empty.textContent = '♡'.repeat(Math.max(0, rules.maxHealth - n));
     node.replaceChildren(full, empty);
     node.classList.toggle('low', n <= 1);
@@ -182,7 +183,8 @@ export function createHud(doc, cfg) {
       m.room.title = g.out || !q.alive ? '' : (place?.name ?? '');
       // Health only: no card count for anyone (see buildStrip).
       if (rules.healthEnabled && !g.out && q.alive) {
-        setHearts(m.stats, q.health);
+        setHearts(m.stats, q.health, q.health < m.hp);      // (a guest who was just hurt: their hearts flash)
+        m.hp = q.health;
         m.stats.setAttribute('aria-label', `Health ${q.health} of ${rules.maxHealth}`);
       } else { m.stats.replaceChildren(); m.stats.removeAttribute('aria-label'); }
     });
@@ -204,27 +206,37 @@ export function createHud(doc, cfg) {
   // themselves (that turns on the red eyes). A new string means the strip has to be drawn again.
   const stripSignature = (ids, possessed) => `${possessed ? 1 : 0}:${[...ids].join(',')}`;
 
-  function renderHealth(n) {
-    el.health.innerHTML = '';
-    for (let i = 0; i < rules.maxHealth; i++) {
+  // Drawn only when something changed, and what changed says so for a moment (styles.css .bar.lost, .bar.healed): `who` is
+  // whose panel it is, so a change of seat or a new match is never taken for a wound.
+  function renderHealth(n, who) {
+    const was = seen.health?.who === who ? seen.health.n : n;
+    if (seen.health?.who === who && was === n && el.health.childElementCount === rules.maxHealth) return;
+    seen.health = { who, n };
+    el.health.replaceChildren(...Array.from({ length: rules.maxHealth }, (_, i) => {
       const bar = doc.createElement('span');
-      bar.className = 'bar' + (i < n ? ' full' : '');
-      el.health.appendChild(bar);
-    }
+      bar.className = 'bar' + (i < n ? ' full' : '') + (i >= n && i < was ? ' lost' : i < n && i >= was ? ' healed' : '');
+      return bar;
+    }));
   }
 
   // An Espresso can lift a turn above the usual action points: the extra ones get their own
   // "bonus" pips after the normal row, and the label is just the number (the copper pips already
   // show the extra; a longer label ran out of the panel on an iPad mini). The hand sheet says "6 (+2)".
-  function renderAp(n) {
+  // As with the health: a spent action winks out, new ones light up one after the other (.pip.spent, .pip.gained). Nothing
+  // is "spent" when a turn simply ends (`mine`: it is the viewer's turn).
+  function renderAp(n, who, mine) {
     const base = rules.actionPointsPerTurn;
-    const total = Math.max(base, n);
-    el.apPips.innerHTML = '';
-    el.apPips.classList.toggle('many', total > base);   // smaller pips, so the row stays in the panel
-    for (let i = 0; i < total; i++) {
-      const pip = doc.createElement('span');
-      pip.className = 'pip' + (i < n ? ' full' : '') + (i >= base ? ' bonus' : '');
-      el.apPips.appendChild(pip);
+    const total = Math.max(base, n), last = seen.ap?.who === who ? seen.ap : null;
+    if (!last || last.n !== n || last.total !== total || last.mine !== mine) {
+      seen.ap = { who, n, total, mine };
+      const was = last ? last.n : n, spent = mine && last?.mine;
+      el.apPips.classList.toggle('many', total > base);   // smaller pips, so the row stays in the panel
+      el.apPips.replaceChildren(...Array.from({ length: total }, (_, i) => {
+        const pip = doc.createElement('span');
+        pip.className = 'pip' + (i < n ? ' full' : '') + (i >= base ? ' bonus' : '') + (spent && i >= n && i < was ? ' spent' : mine && i < n && i >= was ? ' gained' : '');
+        if (i >= was) pip.style.setProperty('--i', i - was);
+        return pip;
+      }));
     }
     el.ap.textContent = n > base ? `${n}` : `${n} / ${base}`;
     el.ap.classList.toggle('empty', n === 0);
@@ -237,7 +249,7 @@ export function createHud(doc, cfg) {
     // back on in the next game only if the player is possessed there.)
     hide() { el.root.hidden = true; el.tint.hidden = true; },
     // A new table: the strip is built again for its guests.
-    rebuild() { mini = null; portraitKey = ''; soulsKey = ''; lanternKey = ''; stripSig = ''; roundKey = ''; },
+    rebuild() { mini = null; portraitKey = ''; soulsKey = ''; lanternKey = ''; stripSig = ''; roundKey = ''; seen.health = seen.ap = null; },
     update(state, floor) {
       const active = activePlayer(state);
       const p = viewerOf(state);
@@ -252,8 +264,8 @@ export function createHud(doc, cfg) {
       // Health is a Phase 1 system. While it is off nothing can change it, so showing three
       // bars would imply a rule that does not exist yet.
       el.healthRow.hidden = !rules.healthEnabled;
-      if (rules.healthEnabled) renderHealth(p.health);
-      renderAp(mine ? p.actionPoints : 0);
+      if (rules.healthEnabled) renderHealth(p.health, p.index);
+      renderAp(mine ? p.actionPoints : 0, p.index, mine);
       if (!mine && !state.finished) { el.ap.textContent = !p.alive ? 'Out' : 'Waiting'; el.ap.classList.remove('empty'); }
       // The private tell: the crimson plate, the POSSESSED badge by the name (or a quiet CLEAN in a
       // match), how many Possession cards ("souls") are left to trade, and the faint corner shadow.

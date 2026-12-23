@@ -6,7 +6,7 @@
 // of their own: each lists where its lights would be, and the mood light pool (mood.js) lights the
 // ones nearest the camera, so the light count — and every shader — stays fixed.
 import * as THREE from 'three';
-import { unitBox, unitPlane, lambert, tinted, makeShadow, easeOutCubic } from './materials.js';
+import { unitBox, unitPlane, lambert, tinted, makeShadow, easeOutCubic, rise } from './materials.js';
 import { applyXray } from './xray.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { reducedMotion } from '../motion.js';
@@ -69,6 +69,8 @@ export function addRoomView(views, room, cfg, scene, { animate = true } = {}) {
     lights,
     revealed: false,
     revealT: 0,
+    lit: Infinity,        // seconds since the room began to rise (its lamps come on: flicker.js lightsOn); Infinity: long lit
+    bulb: 1,              // how bright its lamps burn now, 0..1 (mood.js works it out; the halos follow it)
     // A room just opened whose model is still on its way waits, hidden under its mist (fog.js), until the model is
     // in, then rises (no beige stand-in walls rising first and popping into the real room). `hold(ms)` starts the
     // wait, for at most `ms` (then today's stand-in rises anyway); `release()` ends it. `held` stays true until the
@@ -83,10 +85,11 @@ export function addRoomView(views, room, cfg, scene, { animate = true } = {}) {
       this.revealed = revealed;
       if (!revealed) this.revealT = 0;
       else if (!anim) this.revealT = 1;
+      this.lit = revealed && anim ? 0 : Infinity;
       this.apply();
     },
     apply() {
-      const k = easeOutCubic(this.revealT);
+      const k = rise(this.revealT);
       this.group.visible = this.revealed && this.revealT > 0;
       for (const f of this.furniture) f.mesh.scale.y = Math.max(0.02, f.height * k);
       for (const w of this.walls) this.setWallHeight(w, w.height);
@@ -94,13 +97,13 @@ export function addRoomView(views, room, cfg, scene, { animate = true } = {}) {
     // The only place wall meshes are resized (cutaway decides, this applies).
     setWallHeight(w, height) {
       w.height = height;
-      w.mesh.scale.y = Math.max(0.02, height * easeOutCubic(this.revealT));
+      w.mesh.scale.y = Math.max(0.02, height * rise(this.revealT));
     },
     // The height a side's walls are currently shown at (for the door leaves in that side).
     sideHeight(side) {
       let h = H;
       for (const w of this.walls) if (w.wall.side === side) h = Math.min(h, w.height);
-      return h * easeOutCubic(this.revealT);
+      return h * rise(this.revealT);
     },
     update(dt) {
       if (this.revealed && this.revealT < 1) {
@@ -111,6 +114,7 @@ export function addRoomView(views, room, cfg, scene, { animate = true } = {}) {
         this.revealT = Math.min(1, this.revealT + dt / cfg.render.revealDuration);
         this.apply();
       }
+      if (this.lit !== Infinity) this.lit += dt;
     },
   };
   scene.add(group);

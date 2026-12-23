@@ -9,7 +9,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tipsOff, autoEndOff, profileOn, TEST_PROFILE } from './smoke-lib.mjs';
+import { tipsOff, autoEndOff, profileOn, TEST_PROFILE, browserNote } from './smoke-lib.mjs';
 
 const args = process.argv.slice(2);
 const baseUrl = args.includes('--url') ? args[args.indexOf('--url') + 1] : 'http://127.0.0.1:8123/';
@@ -31,7 +31,7 @@ await lobbyContext.addInitScript(autoEndOff);     // (the turn does not pass by 
 await lobbyContext.addInitScript(profileOn, TEST_PROFILE);   // (a saved profile: you play as 'tester')
 const page = await lobbyContext.newPage();
 const consoleMessages = [];
-page.on('console', m => { if (['error', 'warning'].includes(m.type())) consoleMessages.push(`${m.type()}: ${m.text()}`); });
+page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !browserNote.test(m.text())) consoleMessages.push(`${m.type()}: ${m.text()}`); });
 page.on('pageerror', e => consoleMessages.push(`pageerror: ${e.message}`));
 page.on('requestfailed', r => consoleMessages.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 // The sounds still downloading: the game music starts loading just after Begin, and leaving the page
@@ -356,13 +356,15 @@ console.log('\n6b. looking round a big hotel');
   // Pan with a one-finger drag to the room furthest from the guest, a little zoomed in.
   for (let k = 0; k < 4; k++) { await page.mouse.wheel(0, -300); await frames(1); }
   const far = await game(() => { const g = window.__game, m = g.activeMover(); return [...g.floor.roomList].sort((a, b) => Math.hypot(b.center[0] - m.x, b.center[1] - m.z) - Math.hypot(a.center[0] - m.x, a.center[1] - m.z))[0]; });
-  const cdp = await page.context().newCDPSession(page);
+  // (the finger rests a moment before it lifts: let go while still moving, it is a swipe, and the view glides on: below)
+  const cdp = await page.context().newCDPSession(page), rest = () => page.waitForTimeout(140);
   for (let k = 0; k < 12; k++) {
     const p = await game(([x, z]) => window.__game.groundToScreen(x, z), far.center);
     const fx = Math.max(80, Math.min(1100, p.x)), fy = Math.max(170, Math.min(620, p.y));
     if (Math.hypot(fx - 590, fy - 400) < 20) break;
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fx, y: fy }] });
     for (let st = 1; st <= 8; st++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: fx + (590 - fx) * st / 8, y: fy + (400 - fy) * st / 8 }] });
+    await rest();
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await frames(2);
   }
@@ -380,11 +382,46 @@ console.log('\n6b. looking round a big hotel');
     const g0 = await game(([x, y]) => window.__game.screenToGround(x, y), [x0, y0]);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
     for (const [dx, dy] of [[3, 1], [7, 3], [13, 6], [30, 14], [45, 22], [60, 30]]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + dx, y: y0 + dy }] });
+    await rest();
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await frames(3); await page.waitForTimeout(600); await frames(3);
     const s1 = await game(([x, z]) => window.__game.groundToScreen(x, z), g0);
     const miss = Math.hypot(s1.x - (x0 + 60), s1.y - (y0 + 30));
     check(miss < 4, `a one-finger drag keeps the floor under the finger from the first touch (${miss.toFixed(1)} px off after a 67 px drag)`);
+  }
+  // The view under real fingers: a swipe, two fingers turned like a dial, a pinch, two quick taps on a round button.
+  // (Drawing is off for this part, so the frames come at their real pace however slowly this machine draws.)
+  {
+    await game(() => { const r = window.__game.view.renderer; r.realRender = r.render; r.render = () => {}; });
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+    const rig = () => game(() => { const g = window.__game; return { centre: g.rig.centre, d: g.rig.distance, turn: g.rig.yaw * 180 / Math.PI, on: g.rig.debug.gliding }; });
+    const home = async () => { await game(() => window.__game.rig.recentre({ immediate: true })); await frames(3); };
+    const swipe = async () => { await touch('touchStart', [[700, 480]]); for (let i = 1; i <= 8; i++) await touch('touchMove', [[700 - i * 22, 480 - i * 5]]); await touch('touchEnd', []); };
+    const gap = (a, b) => Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1]);
+    await home(); await swipe();
+    const a = await rig(); await page.waitForTimeout(1800); const b = await rig(); await page.waitForTimeout(400); const b2 = await rig();
+    check(a.on && !b.on && gap(a, b) > 1 && gap(b, b2) === 0, `a swipe glides on after the finger lifts (${gap(a, b).toFixed(1)} m) and stops by itself`);
+    await home(); await swipe(); await touch('touchStart', [[600, 480]]); const e = await rig(); await page.waitForTimeout(500); const f = await rig(); await rest(); await touch('touchEnd', []);
+    check(!e.on && gap(e, f) === 0, 'a finger put down stops it');
+    await home();
+    const dial = deg => [0, Math.PI].map(q => { const w = q + deg * Math.PI / 180; return [590 + 160 * Math.cos(w), 400 + 160 * Math.sin(w)]; });
+    const g0 = await rig(), east = await game(() => window.__game.groundToScreen(...[window.__game.rig.aim[0] + 3, window.__game.rig.aim[1]]));
+    await touch('touchStart', dial(0)); for (let i = 1; i <= 15; i++) await touch('touchMove', dial(i * 4));
+    await frames(3);
+    const g1 = await rig(), east1 = await game(() => window.__game.groundToScreen(...[window.__game.rig.aim[0] + 3, window.__game.rig.aim[1]]));
+    await touch('touchEnd', []); await turned(); const g2 = await rig();
+    const round = Math.atan2(east1.y - 410, east1.x - 590) - Math.atan2(east.y - 410, east.x - 590);
+    check(Math.abs(g1.turn - g0.turn) > 35 && Math.sin(round) > 0.3 && Math.abs(Math.abs(g2.turn - g0.turn) - 90) < 0.01,
+      `two fingers turned like a dial turn the hotel with them (${Math.abs(g1.turn - g0.turn).toFixed(0)}° the same way round), and let go it settles on the next corner`);
+    const at = [820, 300], spot = await game(([x, y]) => window.__game.screenToGround(x, y), at);
+    await touch('touchStart', [[760, 300], [880, 300]]); for (let i = 1; i <= 12; i++) await touch('touchMove', [[760 - i * 5, 300], [880 + i * 5, 300]]);
+    await frames(3); const now = await game(([x, z]) => window.__game.groundToScreen(x, z), spot), z1 = await rig(); await touch('touchEnd', []); await frames(3);
+    check(z1.d < g2.d * 0.6 && Math.hypot(now.x - at[0], now.y - at[1]) < 3, `a pinch zooms on the floor between the fingers (${g2.d.toFixed(0)} → ${z1.d.toFixed(1)} m; it moved ${Math.hypot(now.x - at[0], now.y - at[1]).toFixed(1)} px)`);
+    const t0 = await rig(); await page.click('#btn-rotate-right'); await page.click('#btn-rotate-right'); await turned(); const t1 = await rig();
+    check(Math.abs(Math.abs(t1.turn - t0.turn) - 180) < 0.01, 'two quick taps on a rotate button turn the view right round (180°), square on a corner');
+    await page.click('#btn-rotate-left'); await page.click('#btn-rotate-left'); await turned();
+    await game(() => { const r = window.__game.view.renderer; r.render = r.realRender; delete r.realRender; });
+    await home();
   }
   // However hard the view is dragged — fully zoomed in, at the standard zoom, zoomed out — the middle of
   // the screen stays over a revealed room (within a small margin), so the hotel never leaves the screen.

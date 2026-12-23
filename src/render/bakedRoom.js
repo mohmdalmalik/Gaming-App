@@ -16,8 +16,8 @@
 // model instead of a squashed one.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { easeOutCubic } from './materials.js';
-import { applyXray } from './xray.js';
+import { rise } from './materials.js';
+import { applyXray, WALL_PATTERNS } from './xray.js';
 import { ROOM_LAMPS } from '../data/roomLamps.js';
 
 const BASE = 'assets/models/';
@@ -69,7 +69,7 @@ function loadAssets(spec) {
   if (!cache.has(k)) {
     // Two light maps: one atlas for walls and furniture, and a sharper one of its own for the
     // floor and rugs (mapped straight down), since the floor is most of what you look at.
-    cache.set(k, Promise.all([
+    const loading = Promise.all([
       new GLTFLoader().loadAsync(BASE + spec.model),
       loadTexture(BASE + spec.light),
       loadTexture(BASE + spec.floorLight),
@@ -81,13 +81,29 @@ function loadAssets(spec) {
         tex.anisotropy = 4;
       }
       return { gltf, light, floorLight };
-    }));
+    });
+    cache.set(k, loading);
+    loading.catch(() => { if (cache.get(k) === loading) cache.delete(k); });      // (not kept: the next try asks again)
   }
   return cache.get(k);
 }
 
+// The lobby's wood, a little lighter (`wood` in src/data/dressing.js): the vertex colours of its wall parts, once per download.
+const lifted = new WeakSet();
+function liftWood(gltf, wood) {
+  if (!wood || lifted.has(gltf)) return;
+  lifted.add(gltf);
+  gltf.scene.traverse(o => {
+    const c = o.isMesh && o.material.name === 'vc' && /^W_/.test(o.name || o.parent?.name) && o.geometry.attributes.color;
+    if (!c) return;
+    for (let i = 0; i < c.count; i++) if (c.getX(i) < wood.below) c.setXYZ(i, ...[c.getX(i), c.getY(i), c.getZ(i)].map((v, k) => v * wood.gain[k] + wood.lift[k]));
+    c.needsUpdate = true;
+  });
+}
+
 export async function dressBaked(view, spec, cfg) {
   const { gltf, light, floorLight } = await loadAssets(spec);
+  liftWood(gltf, spec.wood);
 
   const intensity = LM_SCALE * Math.PI * (spec.exposure ?? 1);
   const mats = new Map();
@@ -104,6 +120,7 @@ export async function dressBaked(view, spec, cfg) {
     m.name = src.name;
     applyXray(m);                           // fades out where it would hide the guest (xray.js)
     mats.set(src.name, m);
+    if (m.lightMap) (view.bakedMats ||= []).push({ mat: m, base: intensity });     // (mood.js: how bright the room is now)
     return m;
   };
 
@@ -149,7 +166,7 @@ export async function dressBaked(view, spec, cfg) {
   view.setWallHeight = (w, height) => {
     if (!w.baked) { plain(w, height); return; }
     w.height = height;
-    const k = easeOutCubic(view.revealT);
+    const k = rise(view.revealT);
     const t = THREE.MathUtils.clamp((height - stub) / (H - stub), 0, 1) * k;
     for (const part of w.baked) {
       part.up.scale.y = Math.max(0.001, t);
@@ -188,7 +205,7 @@ function sharedAlbedo(path) {
       t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
       return t;
-    });
+    }, e => { albedo = null; throw e; });
   }
   return albedo;
 }
@@ -210,7 +227,7 @@ function floorArt(path) {
 }
 // The floor's parts read the picture through their FIRST set of texture coordinates, like every other textured
 // part (so the picture needs no shader of its own): a twin of each floor part whose first set IS its light-map
-// set, sharing all its data. One twin per model part, kept for every later match.
+// set, sharing the rest of its data. One twin per model part, kept for every later match.
 const artGeometry = new WeakMap();
 function floorArtGeometry(src) {
   let g = artGeometry.get(src);
@@ -219,11 +236,42 @@ function floorArtGeometry(src) {
     g.setIndex(src.index);
     for (const [name, attr] of Object.entries(src.attributes)) g.setAttribute(name, attr);
     g.setAttribute('uv', src.attributes.uv1);
+    // (all of it level: the baked rug lies a centimetre proud of the stone, and under one picture that step showed as a
+    // thin broken line across the room)
+    const flat = src.attributes.position.clone();
+    for (let i = 0; i < flat.count; i++) flat.setY(i, 0);
+    g.setAttribute('position', flat);
     g.boundingBox = src.boundingBox; g.boundingSphere = src.boundingSphere;
     artGeometry.set(src, g);
   }
   return g;
 }
+
+// A room's own walls (`wall` in src/data/dressing.js): the middles of its wall panels are the one part of a room model painted
+// this exact colour (`field` of MAHOGANY in tools/room-pipeline/roomkit.py, as the packed model stores it), and nothing
+// else is, so they are found by it. They take the room's colour, and alpha 0 marks them for the pattern (xray.js). Done
+// once per downloaded model (they are kept and shared by every later match).
+const FIELD = [35, 20, 15];
+const papered = new WeakSet();
+const _paint = new THREE.Color();
+function paperWalls(gltf, wall) {
+  if (!wall || papered.has(gltf)) return;
+  papered.add(gltf);
+  _paint.set(wall.colour);
+  const to = [_paint.r, _paint.g, _paint.b].map(v => Math.round(v * 255));
+  gltf.scene.traverse(o => {
+    const c = o.isMesh && o.geometry.attributes.color;
+    if (!c || c.itemSize !== 4 || !(c.array instanceof Uint8Array)) return;
+    const a = c.array, step = c.isInterleavedBufferAttribute ? c.data.stride : 4, at = c.isInterleavedBufferAttribute ? c.offset : 0;
+    let any = false;
+    for (let i = at; i < a.length; i += step) {
+      if (a[i] !== FIELD[0] || a[i + 1] !== FIELD[1] || a[i + 2] !== FIELD[2]) continue;
+      a[i] = to[0]; a[i + 1] = to[1]; a[i + 2] = to[2]; a[i + 3] = 0; any = true;
+    }
+    if (any) (c.isInterleavedBufferAttribute ? c.data : c).needsUpdate = true;
+  });
+}
+const wallUniform = wall => { _paint.set(wall.line); return { value: new THREE.Vector4(_paint.r, _paint.g, _paint.b, WALL_PATTERNS[wall.pattern] || 0) }; };
 
 // A tile's materials, made from the model's: `convert(src, isFloor)` (one material per kind, shared).
 // `art`: the room's own floor picture, if it has one and it loaded (every part of the floor then shows it).
@@ -242,9 +290,10 @@ function tileConverter(spec, { light, floorLight }, map, view = null, art = null
     else if (src.name === 'tex') m = new THREE.MeshBasicMaterial({ map, lightMap: lm, lightMapIntensity: intensity });
     else m = new THREE.MeshBasicMaterial({ vertexColors: true, lightMap: lm, lightMapIntensity: intensity });
     m.name = painted ? 'floorArt' : src.name;
+    if (spec.wall && src.name === 'vc') m.userData.wall = wallUniform(spec.wall);
     applyXray(m);                           // fades out where it would hide the guest (xray.js)
     mats.set(key, m);
-    if (m.lightMap && view) (view.bakedMats ||= []).push({ mat: m, base: lit });   // (mood.js flickers these)
+    if (m.lightMap && view) (view.bakedMats ||= []).push({ mat: m, base: lit });   // (mood.js: how bright the room is now)
     return m;
   };
 }
@@ -272,11 +321,13 @@ function tileModel(gltf, convert, art = null) {
 // tile needs are built then, not in the middle of play the first time a door opens.
 export async function warmTile(spec) {
   const [assets, map, art] = await Promise.all([loadAssets(spec), sharedAlbedo(spec.albedo), floorArt(spec.floorArt)]);
+  paperWalls(assets.gltf, spec.wall);
   return tileModel(assets.gltf, tileConverter(spec, assets, map, null, art), art).root;
 }
 
 export async function dressBakedTile(view, spec, cfg) {
   const [assets, map, art] = await Promise.all([loadAssets(spec), sharedAlbedo(spec.albedo), floorArt(spec.floorArt)]);
+  paperWalls(assets.gltf, spec.wall);
   const { root, nodes } = tileModel(assets.gltf, tileConverter(spec, assets, map, view, art), art);
   for (const child of view.group.children) child.visible = false;
   // The tile turns about its centre: a quarter turn clockwise (seen from above) per step of
@@ -308,7 +359,7 @@ export async function dressBakedTile(view, spec, cfg) {
   view.setWallHeight = (w, height) => {
     if (!w.baked) { plain(w, height); return; }
     w.height = height;
-    const k = easeOutCubic(view.revealT);
+    const k = rise(view.revealT);
     const t = THREE.MathUtils.clamp((height - stub) / (H - stub), 0, 1) * k;
     for (const part of w.baked) {
       part.up.scale.y = Math.max(0.001, t);

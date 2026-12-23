@@ -64,7 +64,7 @@ const cardTitle = page => text(page, '#coop-card-title');
 const waitCard = (page, title, timeout = 20000) => waitFor(page, t => !document.getElementById('coop-card')?.hidden && document.getElementById('coop-card-title')?.textContent === t, title, timeout);
 const consoleCheck = (devs, label) => {
   // (a device the test took offline may fail to fetch a room's model while it is offline: listed, not counted. The room
-  // then stays without its model until a reload, a known small issue in docs/DECISIONS.md, Single player's too)
+  // stands in plain form until the model comes, by itself: tests/browser-reliability.mjs section 7)
   const offlineFetch = (d, m) => d.wentOffline && /^warning: dressing: room "[^"]+" failed: Failed to fetch/.test(m);
   for (const d of devs) for (const m of ownMessages(d.messages)) if (offlineFetch(d, m)) info(`(${d.name}, offline: ${m})`);
   const own = devs.flatMap(d => ownMessages(d.messages).filter(m => !offlineFetch(d, m)).map(m => `${d.name}: ${m}`));
@@ -192,7 +192,7 @@ if (only.includes('room')) {
     check((await people(nora.page)).join() === 'nora,ana,ivy,ben', `...the table: ${(await people(nora.page)).join(', ')}`);
     // 8. a table of 4: zoe is turned away; her keyboard first
     await tap(nora.page, '#table-size .seg-btn[data-value="4"]');
-    check(await waitFor(nora.page, () => true, null, 500) && await waitFor(nora.page, () => !document.querySelectorAll('#table-seats .cs-seat.empty').length, null, 10000) && tableOf(code).size === 4, 'nora makes it a table of 4: no empty seat');
+    check(await waitFor(nora.page, () => true, null, 10000) && await waitFor(nora.page, () => !document.querySelectorAll('#table-seats .cs-seat.empty').length, null, 10000) && tableOf(code).size === 4, 'nora makes it a table of 4: no empty seat');
     await still(nora.page);
     await shoot(nora, 'host-4-full', 'The host, a full table of four', 'all');
     await openPage(zoe.page, baseUrl, q);
@@ -654,8 +654,9 @@ if (only.includes('demo')) {
     check(r.handBad === 0 && r.handChecks > 0, `the hand on screen was only ever the shown seat's own (${r.handChecks} looks)`);
     check(switches > 0, `the switch offered itself when a question waited on the other seat (${switches} times)`);
     check(!r.unshown.length, `every question reached the screen of the seat shown (the longest wait with none showing: ${(r.maxUnshownMs / 1000).toFixed(1)} s${r.unshown.length ? `; never shown for 20 s: ${r.unshown.join(', ')}` : ''})`);
-    const fin = await d.page.evaluate(() => ({ title: document.getElementById('end-title')?.textContent, restart: document.getElementById('btn-restart')?.textContent, menu: document.getElementById('btn-end-menu')?.textContent }));
-    check(fin.restart === T.match.end.playAgain && fin.menu === T.match.end.leave, `"${fin.title}" · ${fin.restart} · ${fin.menu}`);
+    // (the match can end while either seat is shown: the host may play again, sam goes back to the table)
+    const fin = await d.page.evaluate(() => ({ who: window.__game.state.players[window.__game.humanSeat()].name, title: document.getElementById('end-title')?.textContent, restart: document.getElementById('btn-restart')?.textContent, menu: document.getElementById('btn-end-menu')?.textContent }));
+    check(['tester', 'sam'].includes(fin.who) && fin.restart === (fin.who === 'tester' ? T.match.end.playAgain : T.match.end.backToTable) && fin.menu === T.match.end.leave, `${fin.who}'s end screen: "${fin.title}" · ${fin.restart} · ${fin.menu}`);
     await shoot('end', 'The review link: the end');
   } catch (err) { check(false, `demo: ${err.message.split('\n')[0]}`); await shoot('error', 'demo error').catch(() => {}); }
   consoleCheck([d], 'demo');

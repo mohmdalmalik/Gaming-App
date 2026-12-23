@@ -3,9 +3,12 @@
 // The number of lights never changes, so Three.js never has to rebuild a shader as the hotel grows
 // (a stall on the iPad), and far-off rooms simply fall back to the ambient light.
 // A global light level also eases toward the mood of the room the active guest is in.
+// The rooms' own light is in their light maps: here each is set, every frame it changes, to how bright the room is now: its
+// bulb (a flickering corridor; the lamps coming on in a room just discovered), and a little less for the rooms the guest is
+// not in, so the eye goes to the one they are in (zoomed out to look over the hotel, all the same).
 import * as THREE from 'three';
 import { easeOutCubic } from './materials.js';
-import { flickerLevel, bakedScale } from './flicker.js';
+import { bulbLevel, bakedScale, lightsOn, LIGHTS_ON } from './flicker.js';
 import { reducedMotion } from '../motion.js';
 
 export function createMood(roomViews, hemi, cfg, scene) {
@@ -19,11 +22,13 @@ export function createMood(roomViews, hemi, cfg, scene) {
     pool.push(light);
   }
   const candidates = [];
+  const aside = cfg.render.aside ?? 1;
   return {
     pool,
     // `roomId` is the room the active guest is in (the scene's light level follows it); `focus` is
     // the point the camera looks at (the pool goes to the lights nearest it).
-    update(roomId, dt, time, focus) {
+    // `far`: 0 at the standard zoom, 1 looking over the whole hotel.
+    update(roomId, dt, time, focus, far = 1) {
       const room = roomViews.get(roomId)?.room;
       const ambient = room?.mood.ambient ?? 0.6;
       const k = Math.min(1, dt * cfg.render.ambientLerp);
@@ -36,10 +41,19 @@ export function createMood(roomViews, hemi, cfg, scene) {
       for (const view of roomViews.values()) {
         if (!view.group.visible) continue;
         const reveal = easeOutCubic(view.revealT);
-        const fl = view.room.mood.flicker ? flickerLevel(time, view.room.mood.flicker, view.seed, calm) : 1;
-        // A baked room's light is in its light map: a flickering room dims the whole map with the bulb.
-        if (view.bakedMats && view.room.mood.flicker) {
-          for (const b of view.bakedMats) b.mat.lightMapIntensity = b.base * bakedScale(fl);
+        let fl = bulbLevel(time, view.lit, view.room.mood.flicker, view.seed, calm);
+        let level = bakedScale(fl);
+        if (view.lit !== Infinity) {
+          const on = lightsOn(view.lit, calm);
+          level *= on; fl *= on;
+          if (view.lit >= LIGHTS_ON) view.lit = Infinity;
+        }
+        view.bulb = fl;
+        const want = view.room.id === roomId ? 1 : aside + (1 - aside) * far;
+        view.spot = view.spot === undefined ? want : view.spot + (want - view.spot) * Math.min(1, dt * 3.5);
+        if (view.bakedMats) {
+          level *= view.spot;
+          if (Math.abs(level - (view.level ?? -1)) > 0.0015) { view.level = level; for (const b of view.bakedMats) b.mat.lightMapIntensity = b.base * level; }
         }
         for (const L of view.lights) {
           const d = focus ? Math.hypot(L.pos.x - focus.x, L.pos.z - focus.z) : 0;

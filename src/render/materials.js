@@ -70,3 +70,10 @@ export function easeOutCubic(t) {
   t = Math.min(1, Math.max(0, t));
   return 1 - Math.pow(1 - t, 3);
 }
+
+// How far a room just discovered has come up, 0..1: quick, a hair too high, then settled.
+export function rise(t) {
+  t = Math.min(1, Math.max(0, t));
+  const u = t - 1, c = 0.9;
+  return 1 + (c + 1) * u * u * u + c * u * u;
+}

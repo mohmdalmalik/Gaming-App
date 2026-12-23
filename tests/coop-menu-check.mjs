@@ -194,7 +194,7 @@ if (only.includes('fit')) {
       await fit(page, 'coop-letters', tag);
       await page.fill('#coop-code', '');
       // the switchboard waking up (Render's free plan sleeps): the button after 1 s, the line after 4 s
-      await hooks(page, h => h.delay(5200));
+      await hooks(page, h => h.delay(9000));      // (long enough to measure the screen while it waits, on a busy machine too)
       await tap(page, '#btn-coop-start');
       await page.waitForTimeout(ONLINE.timing.wakeSlowMs + 300);
       check(await text(page, '#btn-coop-start .mb-main') === T.coop.opening && await text(page, '#coop-status') === T.coop.waking, `${tag} a slow server: "${T.coop.opening}" on the button, then "${T.coop.waking.slice(0, 40)}…"`);
@@ -458,9 +458,15 @@ for (const [label, query, tag] of [['the pretend server', 'coop=fake&fake=quiet&
     await page.waitForFunction(() => document.querySelectorAll('#table-seats .cs-seat.person').length === 2, null, { timeout: 10000, polling: 100 }).catch(() => {});
     const back = await page.evaluate(() => ({ you: document.querySelector('#table-seats .cs-seat.you .cs-name')?.textContent, n: document.querySelectorAll('#table-seats .cs-seat.person').length, title: document.getElementById('table-title').textContent }));
     check(back.you === 'tester' && back.n === 2 && back.title === T.table.ready, `4. back to your screen: you are tester, ${back.n} at the table, "${back.title}"`);
+    // (noted the moment it shows: with ?pace=fast it is over in a fraction of a second, which a busy machine can miss)
+    await page.evaluate(() => {
+      const c = document.getElementById('table-countdown');
+      window.__counted = false;
+      new MutationObserver(() => { if (!c.closest('[hidden]') && c.getClientRects().length) window.__counted = true; }).observe(c, { attributes: true, attributeFilter: ['hidden'] });
+    });
     await tap(page, '#btn-table-start');
-    await page.waitForFunction(() => !document.getElementById('table-countdown').hidden, null, { timeout: 5000 }).catch(() => {});
-    check(await shown(page, '#table-countdown'), '...Start: the countdown');
+    await page.waitForFunction(() => window.__counted, null, { timeout: 5000, polling: 50 }).catch(() => {});
+    check(await page.evaluate(() => window.__counted), '...Start: the countdown');
     if (tag === 'demo') {
       // (the pretend server deals nothing to play: its waiting room says so)
       await page.waitForFunction(t => document.getElementById('table-status').textContent === t, T.demo.dealt, { timeout: 30000 }).catch(() => {});

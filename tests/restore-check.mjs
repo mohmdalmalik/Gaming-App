@@ -213,7 +213,8 @@ console.log(`1. kill -9 mid-match: 20 tables of 2-3 scripted people and bots, TI
     const ended = devs.filter(d => d.view?.end).length;
     if (ended === devs.length) break;
     const sinceKill = Date.now() - lastKill;
-    if (kills < 8 && sinceKill > 9000 + kills * 1500 && ended < devs.length * 0.8) {
+    // (the fifth after about 45 s: a fast machine has played most of the 20 matches to their end within a minute)
+    if (kills < 8 && sinceKill > 6000 + kills * 1000 && ended < devs.length * 0.8) {
       child.kill('SIGKILL');
       await until(() => child.exited, 5000);
       kills++;

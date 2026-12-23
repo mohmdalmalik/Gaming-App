@@ -2,7 +2,8 @@
 // can still be opened lies a soft, slowly drifting mist the size of a room — "an unknown room, tap to
 // explore". Several doors can lead into the same empty cell; it still gets ONE fog room
 // (fogCells in src/game/hotel.js). The fog beyond the doors of the active guest's own room is brighter,
-// with a gently breathing brass frame and a small "Explore · 1 AP" tag; fog elsewhere is dimmer. When a door
+// with a gently breathing brass frame and a small "Explore · 1 AP" tag; fog elsewhere is dimmer. The frame shines on
+// that guest's own turn, when a tap opens the door, and rests, faint and still, on everyone else's. When a door
 // opens, its fog room fades away as the real room rises in its place.
 //
 // Cheap on the iPad: ALL the fog is one InstancedMesh (one draw call) — a few stacked, see-through
@@ -74,6 +75,7 @@ uniform vec3 uMist;
 uniform vec3 uDeep;
 uniform vec3 uEdge;
 uniform float uDim;
+uniform float uReady;                            // 1: your turn (the frames shine), 0: another guest's (they rest)
 uniform vec3 uLayerAlpha;
 varying vec2 vUv;
 varying vec2 vWorld;
@@ -109,8 +111,8 @@ void main() {
     float bloom = exp(-abs(box) * 5.0) * 0.3;
     float turn = atan(c.y, c.x) / 6.2831853 + 0.5;
     float g = abs(fract(turn - uTime * 0.09) - 0.5) * 2.0;                          // 1 where the glint is
-    float glint = smoothstep(0.9, 1.0, g);
-    float pulse = 0.78 + 0.22 * sin(uTime * 2.4);
+    float glint = smoothstep(0.9, 1.0, g) * uReady;
+    float pulse = mix(0.34, 0.78 + 0.22 * sin(uTime * 2.4), uReady);
     float k = clamp(max(line, max(hair * 0.55, bloom)) * pulse + line * glint * 0.6, 0.0, 1.0) * vFog.y;
     col = mix(col, uEdge * (1.0 + 0.5 * glint), clamp(k * 1.15, 0.0, 1.0));
     a = max(a, k);
@@ -138,6 +140,7 @@ export function createFog(scene, camera, cfg) {
       uDeep: { value: new THREE.Color(F.deep) },
       uEdge: { value: new THREE.Color(F.edge) },
       uDim: { value: F.dim },
+      uReady: { value: 1 },
       uLayerAlpha: { value: new THREE.Vector3(...[0, 1, 2].map(i => F.layers[i]?.alpha ?? 0)) },
     },
     transparent: true, depthWrite: false, toneMapped: false,
@@ -162,8 +165,11 @@ export function createFog(scene, camera, cfg) {
     mesh,
     // Every frame, before the render. `player`: the active guest (their room's doors are the ones they
     // can open now). `held(x, z)`: whether a room just opened is still waiting there for its model (roomView.js
-    // hold): its mist stays, dimmed, with no gold edge and no tag, and clears as the room rises.
-    update(floor, player, { time = 0, dt = 0, held = null } = {}) {
+    // hold): its mist stays, dimmed, with no gold edge and no tag, and clears as the room rises. `ready`: it is their
+    // turn and they can act now.
+    update(floor, player, { time = 0, dt = 0, held = null, ready = true } = {}) {
+      const r = mat.uniforms.uReady;
+      r.value = instant ? +ready : r.value + Math.sign(+ready - r.value) * Math.min(Math.abs(+ready - r.value), dt / 0.5);
       if (floor.version !== version) { version = floor.version; cells = fogCells(floor); }
       here = player?.alive ? player.currentRoom : null;
       for (const c of cells.values()) {

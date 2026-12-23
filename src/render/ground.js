@@ -39,9 +39,9 @@ void main() {
   line *= smoothstep(0.42, 0.7, r) * step(max(px.x, px.y), 0.25);
   col += uBrass * plan * (line * 0.085 + min(stud, 1.0) * 0.2);
   col *= 1.0 - 0.72 * exp(-d * d / 0.45);                                   // the shadow where the walls stand
-  col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;                             // (no bands in the dark)
   gl_FragColor = vec4(max(col, 0.0), 1.0);
   #include <colorspace_fragment>
+  gl_FragColor.rgb += (hash(gl_FragCoord.xy) - 0.5) / 255.0;                // (half a shade of grain: no bands in the dark)
 }`;
 
 export function createGround(scene, cfg) {

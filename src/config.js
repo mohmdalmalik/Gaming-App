@@ -31,6 +31,9 @@ export const config = {
     flingTime: 0.28,      // how long the glide lasts, roughly (s)
     flingFrom: 2.5,       // slower than this is a drag put down, not a swipe
     flingMax: 34,
+    // A match opens with the view coming in, over `arriveTime` s, from this much further out (a share of the zoom),
+    // turned and tipped this much (radians). None with Reduce Motion.
+    arriveTime: 2.2, arriveFrom: 0.5, arriveTurn: 0.4, arriveLift: 0.1,
     // Two fingers turned like a dial (radians)
     twistFrom: 0.17,      // a pinch is never quite straight: nothing turns until they have turned this far
     twistTurn: 0.35,      // let go past this, the view goes on to the next corner; short of it, back

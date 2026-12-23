@@ -337,7 +337,7 @@ if (!holdHotel) castCharacters();
 const searchMarks = createSearchMarks(floor, view.scene);
 const confirmBarEl = document.getElementById('confirm-bar');
 const pathPreview = createPathPreview(view.scene, view.camera, view.renderer.domElement, container,
-  () => (confirmBarEl.hidden ? null : confirmBarEl.getBoundingClientRect()));
+  () => (confirmBarEl.hidden ? null : confirmBarEl.getBoundingClientRect()), cfg.player.cornerRadius);
 const groundPlan = createGround(view.scene, cfg);           // the dark floor the hotel stands on, with its plan
 const fog = createFog(view.scene, view.camera, cfg);        // the fogged rooms beyond closed doors
 const screenTags = createScreenTags(document, container, view.camera);   // the tags over the view, under the HUD
@@ -651,18 +651,21 @@ function andList(items) { return items.length < 2 ? items.join('') : `${items.sl
 let timerLeft = 0;
 let inActionPhase = true;    // the player may act now (their turn has started and nothing private is up)
 
+// The hotel is on the screen for the first time in this match: the view comes in and settles. (Not on a direct test link.)
+const openView = () => { if (!DIRECT) rig.arrive(); };
+
 function begin() {
   overlays.hideStart();
   hud.show();
   running = true;
   phase = 'game';
   refresh();
-  if (PRACTICE) return;
+  if (PRACTICE) { openView(); return; }
   // A match: the player reads their secret role first, then the first turn begins (the table waits for it: its referee
   // starts turn 1 when the role screen is acknowledged).
   inActionPhase = false;
   if (online()) { netBegin(); return; }
-  handoff.revealRole(me(), {}, () => { roleRead(); shown = turnNow(); beginTurn(); });
+  handoff.revealRole(me(), {}, () => { roleRead(); openView(); shown = turnNow(); beginTurn(); });
   if (!DIRECT) matchMarker.set();      // (a real match, not a direct test link: if the browser cuts it short, the next start says so)
 }
 
@@ -2726,7 +2729,7 @@ function frameLoop(now) {
   step('doorways', () => doorways.update(time, dt, roomViews));
   step('path', () => pathPreview.update(selectedMove && hud.confirmOpen && !activeMover().walking ? selectedMove : null, time));
   step('ground', () => groundPlan.update(roomViews));
-  step('fog', () => fog.update(floor, me(), { time, dt, held: heldAt }));
+  step('fog', () => fog.update(floor, me(), { time, dt, held: heldAt, ready: running && myTurn() && inActionPhase }));
   step('mood', () => { const fi = focusIndex(); mood.update(state.players[fi].currentRoom, dt, time, movers[fi], Math.min(1, Math.max(0, (rig.distance - cfg.camera.distance) / 9))); });
   step('cutaway', () => updateCutaway(roomViews, rig, state, cfg, dt));
   // Red eyes on the player's own guest, on their own screen, while possessed — and then also on every
@@ -2859,6 +2862,7 @@ function netBegin() {
   netStarting = false;
   const done = () => {
     roleRead();
+    openView();
     netBegun = true;
     netStarting = state.phase?.kind === 'start' && !state.finished;
     if (!netStarting) { shown = turnNow(); beginTurn(); }

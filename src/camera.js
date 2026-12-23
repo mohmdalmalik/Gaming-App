@@ -14,7 +14,9 @@
 // over from whatever it was doing without a jolt. Under the player's hands it is direct: the floor stays under the
 // finger, a pinch or the wheel zooms on the point between the fingers or under the pointer, two fingers turned like a
 // dial turn the hotel with them (let go, it settles on the nearest corner), and a swipe glides on a little and stops
-// at a touch. Zoomed in, it looks a little less steeply down, at the guests' faces rather than their hair.
+// at a touch. Zoomed in, it looks a little less steeply down, at the guests' faces rather than their hair. When a match
+// opens, the view comes in from a little further out and round the side (arrive): only the picture, not the rig's own
+// zoom and turn, so everything else can go on under it.
 import * as THREE from 'three';
 import { damp } from './smooth.js';
 import { reducedMotion } from './motion.js';
@@ -61,6 +63,7 @@ export function createCameraRig(camera, cfg) {
   let wheel = null;            // the wheel's zoom, eased: { to, at }
   const twist = { on: false, sum: 0 };    // two fingers turning the view
   const jolt = { t: 0, size: 0 };         // a short shake (an attack that lands)
+  const coming = { left: 0, pace: 1 };    // the opening of a match: 1 at its start, 0 once the view is in place
   let followed = false;
   // An eased move of the view: to `aim` ([x, z] for focus + pan; null = back onto the guest) and, if
   // `dist` is set, to that zoom. null when the view is the player's.
@@ -209,7 +212,7 @@ export function createCameraRig(camera, cfg) {
     get centre() { return [focus.x + pan.x, focus.z + pan.z]; },
     // (the ground point in the middle of the screen, look-ahead included: for the tests)
     get aim() { return [aim.x, aim.z]; },
-    get debug() { return { returning: !!glide, yawT, distance, maxDistance: fitDistance(), pan: [pan.x, pan.z], aim: [aim.x, aim.z], overview: overview(), gliding: Math.hypot(fling.x, fling.z) > 0 || !!wheel, twisting: twist.on, pitch: THREE.MathUtils.radToDeg(pitchAt(distance)) }; },
+    get debug() { return { returning: !!glide, yawT, distance, maxDistance: fitDistance(), pan: [pan.x, pan.z], aim: [aim.x, aim.z], overview: overview(), arriving: coming.left > 0, gliding: Math.hypot(fling.x, fling.z) > 0 || !!wheel, twisting: twist.on, pitch: THREE.MathUtils.radToDeg(pitchAt(distance)) }; },
 
     setFocus(x, z, immediate = false) {
       target.set(x, 0, z);
@@ -278,14 +281,15 @@ export function createCameraRig(camera, cfg) {
       while (swipe.length && now - swipe[0].t > 110) swipe.shift();
     },
     // A finger is down: whatever the view was gliding on with stops there.
-    touch() { stopFling(); wheel = null; swipe = []; twist.on = false; twist.sum = 0; },
+    touch() { stopFling(); wheel = null; swipe = []; twist.on = false; twist.sum = 0; coming.pace = 5; },
     // Fingers lifted (`now`: ms): a swipe glides on a little, a turn settles on a corner. The view then stays where it was
     // left: it never drifts back to the guest by itself.
     release(now = 0) {
       const first = swipe[0], last = swipe[swipe.length - 1];
       if (first && last && now - last.t < 45 && !reducedMotion()) {
+        // (what moved since the first of them, over the time since it: that one's own move came before)
         const secs = Math.max(0.03, (now - first.t) / 1000);
-        let x = 0, z = 0;
+        let x = -first.x, z = -first.z;
         for (const q of swipe) { x += q.x; z += q.z; }
         const speed = Math.hypot(x, z) / secs, most = (c.flingMax ?? 34) * distance / c.distance;
         if (speed > (c.flingFrom ?? 2.5) * distance / c.distance) { const k = Math.min(1, most / speed) / secs; fling.x = x * k; fling.z = z * k; }
@@ -297,6 +301,9 @@ export function createCameraRig(camera, cfg) {
       }
       twist.on = false; twist.sum = 0;
     },
+    // A match opens: the view comes in from further out and round the side, and settles (a touch hurries it). None with
+    // Reduce Motion.
+    arrive() { coming.left = reducedMotion() ? 0 : 1; coming.pace = 1; },
     // A short shake (an attack that lands): `size` in metres at the standard zoom. None with Reduce Motion.
     shake(size = 0.1) { if (!reducedMotion()) { jolt.t = 0.4; jolt.size = size; } },
 
@@ -329,7 +336,7 @@ export function createCameraRig(camera, cfg) {
       distance = c.distance;
       yawIndex = turns = 0; yaw = 0; yawTo = 0; yawT = 1;
       focus.copy(target);
-      glide = null; wheel = null; swipe = []; twist.on = false; twist.sum = 0; jolt.t = 0;
+      glide = null; wheel = null; swipe = []; twist.on = false; twist.sum = 0; jolt.t = 0; coming.left = 0;
       stopFling(); rest();
       sp.fx.v = sp.fz.v = sp.yaw.v = 0;
     },
@@ -370,10 +377,11 @@ export function createCameraRig(camera, cfg) {
         if (dt > 0 && (fling.x || fling.z)) { fling.x += (pan.x - px) / dt; fling.z += (pan.z - pz) / dt; if (Math.hypot(fling.x, fling.z) < 0.3) stopFling(); }
       }
 
-      const y = yaw + base, tilt = pitchAt(distance);
-      const a = ahead(distance);
+      const y = yaw + base, a = ahead(distance);
       aim.set(focus.x + pan.x + Math.sin(y) * a, 0, focus.z + pan.z + Math.cos(y) * a);
-      offset.set(Math.sin(y) * Math.cos(tilt), Math.sin(tilt), Math.cos(y) * Math.cos(tilt)).multiplyScalar(distance);
+      coming.left = Math.max(0, coming.left - dt * coming.pace / (c.arriveTime ?? 2.2));
+      const out = coming.left ** 2.4, side = y + (c.arriveTurn ?? 0.4) * out, tilt = pitchAt(distance) + (c.arriveLift ?? 0.1) * out;
+      offset.set(Math.sin(side) * Math.cos(tilt), Math.sin(tilt), Math.cos(side) * Math.cos(tilt)).multiplyScalar(distance * (1 + (c.arriveFrom ?? 0.5) * out));
       camera.position.copy(aim).add(offset);
       camera.lookAt(aim);
       if (jolt.t > 0) {

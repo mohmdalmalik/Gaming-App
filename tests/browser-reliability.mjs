@@ -26,6 +26,8 @@
 //    in view): the "Something went wrong" card after a few seconds, and gone again if it does come back
 // 6. "turn sideways" only in a window taller than wide on a device held upright; "make this window wider" in a
 //    wide small one, and in a narrow one on a device held sideways (Split View)
+// 7. a room whose pictures do not arrive (the connection drops): it stands whole in plain form, floor and furniture,
+//    never half empty, and the real room takes its place by itself, on the next try or as the connection comes back
 import { launch } from './smoke-lib.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -525,6 +527,40 @@ console.log('\n6. "turn sideways" or "make the window wider"');
     await page.setViewportSize({ width: w, height: h }); await sleep(250);
     check(!(await rot()).shown, `${w}x${h}: no card`);
   }
+}
+
+console.log('\n7. a room whose pictures do not arrive');
+{
+  await page.setViewportSize({ width: 1180, height: 820 });
+  const tries = { lounge: 0, library: 0 };
+  let down = true;
+  await page.route('**/rooms/lounge.glb', r => (++tries.lounge <= 2 ? r.abort('internetdisconnected') : r.continue()));
+  await page.route('**/rooms/library.glb', r => { tries.library++; return down ? r.abort('internetdisconnected') : r.continue(); });
+  await page.goto(`${baseUrl}?${DIRECT}`, { waitUntil: 'domcontentloaded' });
+  await gameReady(page);
+  await page.click('#btn-begin');
+  await page.waitForFunction(() => window.__game.isRunning(), null, { timeout: 30000 });
+  const said = run.messages.length;
+  await g(() => { window.__game.revealTile('lounge'); window.__game.revealTile('library'); });
+  const room = id => page.evaluate(id => { const v = window.__game.roomViews.get(id); return { floor: v.floorMesh.visible, shown: v.furniture.filter(f => f.mesh.visible).length, of: v.furniture.length, real: !!v.bakedMats?.length }; }, id);
+  await page.waitForFunction(() => !!window.__game.roomViews.get('library')?.furniture.length, null, { timeout: 30000, polling: 100 });
+  while (!tries.library) await sleep(50);
+  await sleep(700);
+  const plain = await room('library');
+  check(plain.floor && plain.of > 2 && plain.shown === plain.of && !plain.real, `the room stands whole in plain form: its floor and all ${plain.of} pieces of furniture`);
+  await run.shot('7-plain-room');
+  await page.waitForFunction(() => window.__game.roomViews.get('lounge').bakedMats?.length > 0, null, { timeout: 40000, polling: 200 }).catch(() => {});
+  const back = await room('lounge');
+  check(back.real && !back.floor && !back.shown && tries.lounge === 3, `it is asked for again, and the real room takes the plain one's place by itself (try ${tries.lounge})`);
+  check(!(await room('library')).real, 'one whose connection stays down stays as it is');
+  down = false; const asked = tries.library;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const soon = await page.waitForFunction(() => window.__game.roomViews.get('library').bakedMats?.length > 0, null, { timeout: 15000, polling: 100 }).then(() => true, () => false);
+  check(soon && !(await room('library')).floor && tries.library > asked, 'and comes as soon as the device says it is online again');
+  const odd = run.messages.slice(said).filter(m => !/Failed to load resource|requestfailed: .*\/rooms\/(lounge|library)\.glb|room "(lounge|library)" failed/.test(m));
+  check(!odd.length && !(await run.cardShown()), `nothing alarming is shown or logged${odd.length ? ` (${odd.slice(0, 2).join(' | ')})` : ''}`);
+  await run.shot('7-real-room');
+  await page.unroute('**/rooms/lounge.glb'); await page.unroute('**/rooms/library.glb');
 }
 
 console.log(failures.length ? `\n${failures.length} FAILED` : '\nALL RELIABILITY CHECKS PASSED');

@@ -15,7 +15,7 @@ const CURVE_POINTS = 6;      // a rounded corner is this many short straight pie
 // The line actually walked: the waypoints with their corners rounded, as points with the distance along it to each, and
 // for each waypoint the distance at which it counts as passed. A corner is rounded inside the triangle its two sides
 // make, never further than `radius` (or just under half a side) from it, so the line stays by the planned one.
-function layTrack(points, radius) {
+export function layTrack(points, radius) {
   const pts = [];
   for (const q of points) { const l = pts[pts.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > 1e-4) pts.push([q[0], q[1]]); }
   const line = [pts[0]], passed = [0];

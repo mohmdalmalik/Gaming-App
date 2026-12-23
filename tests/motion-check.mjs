@@ -1,8 +1,10 @@
-// How a guest moves (src/player.js, src/smooth.js), in Node, no browser: node tests/motion-check.mjs
+// How a guest moves (src/player.js, src/smooth.js) and how the view does (src/camera.js), in Node, no browser:
+//   node tests/motion-check.mjs
 // Real walks through many random hotels, stepped at several frame rates and speeds. What must hold however a walk
 // looks: it takes the time it always took (distance / speed), stays on free floor, goes through exactly the rooms
 // that were planned and ends exactly on its spot. And what makes it look like walking: no jump in speed from one frame to
 // the next, no sliding sideways, turns that are quick but never a snap.
+import { register } from 'node:module';
 import { config } from '../src/config.js';
 import { hotel } from '../src/data/hotel.js';
 import { createHotel, resetHotel, openFrontierDoor, openDoors, roomAt } from '../src/game/hotel.js';
@@ -153,6 +155,114 @@ console.log('\nstanding still');
   m.setPath([[0, 0], [3, 0]]); m.update(1 / 60); const f = m.heading; m.settle(1 / 60);
   check(m.facing === null && m.heading === f, 'a walk lets go of what they faced, and turns by itself');
   m.reset(1, 2); check(m.heading === 0 && m.x === 1 && m.z === 2 && !m.path.length && m.pace === 0, 'reset puts them down facing the front');
+}
+
+// The camera, stepped at 60 frames a second. (The fast suites run without three.js, so the two small things the camera
+// takes from it, a vector and an angle conversion, are stood in for here.)
+console.log('\nthe camera');
+{
+  const three = `export class Vector3 { constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { return this.set(v.x, v.y, v.z); } add(v) { return this.set(this.x + v.x, this.y + v.y, this.z + v.z); } multiplyScalar(k) { return this.set(this.x * k, this.y * k, this.z * k); } }
+    export const MathUtils = { degToRad: d => d * Math.PI / 180, radToDeg: r => r * 180 / Math.PI, clamp: (v, a, b) => Math.max(a, Math.min(b, v)) };`;
+  const data = js => `data:text/javascript,${encodeURIComponent(js)}`;
+  register(data(`export const resolve = (s, c, next) => (s === 'three' ? { url: ${JSON.stringify(data(three))}, shortCircuit: true } : next(s, c));`));
+  // (the device's Reduce Motion setting, as src/motion.js asks for it)
+  let calm = false;
+  globalThis.window = { matchMedia: () => ({ get matches() { return calm; } }) };
+  const { createCameraRig } = await import('../src/camera.js');
+  const { Vector3 } = await import(data(three));
+  const Q = Math.PI / 2, c = config.camera, base = c.yawOffsetDeg * Math.PI / 180;
+  const cam = { fov: c.fov, aspect: 1180 / 820, far: c.far, position: new Vector3(), lookAt(v) { this.at = [v.x, v.z]; }, updateMatrixWorld() {}, updateProjectionMatrix() {} };
+  // Three rooms by three, the guest in the middle one.
+  const rooms = []; for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) rooms.push([i * 8 - 4, k * 8 - 4, i * 8 + 4, k * 8 + 4]);
+  const make = () => { const r = createCameraRig(cam, config); r.setRooms(rooms); r.setFocus(0, 0, true); r.update(1 / 60); return r; };
+  const turned = r => (r.yaw - base) / Q;
+  const run = (r, secs, each = null) => { for (let k = 0; k < secs * 60; k++) { r.update(1 / 60); each?.(k); } };
+
+  // The round buttons: a quarter turn, eased, and any number of quick presses still ends square on a corner.
+  {
+    const r = make(); let last = turned(r), worst = 0, over = false;
+    r.rotate(1); run(r, 1.2, () => { const t = turned(r); worst = Math.max(worst, Math.abs(t - last)); over ||= t > 1 + 1e-9; last = t; });
+    check(turned(r) === 1 && !over && worst < 0.12, `a quarter turn of the view: eased, no overshoot (at most ${(worst * 90).toFixed(1)}° in one frame)`);
+    r.rotate(1); run(r, 0.1); r.rotate(1); run(r, 0.1); r.rotate(-1); run(r, 0.05); r.rotate(1); run(r, 1.5);
+    check(Math.abs(turned(r) - 3) < 1e-9 && r.yawIndex === 3, 'four quick presses (three one way, one back) end exactly two corners further');
+  }
+  // Two fingers turned like a dial.
+  {
+    const r = make();
+    r.touch(); for (let k = 0; k < 9; k++) r.twist(0.017);
+    r.release(0); run(r, 1);
+    check(turned(r) === 0, 'a pinch that is not quite straight turns nothing');
+    const dial = deg => { r.touch(); for (let k = 0; k < Math.abs(deg); k++) { r.twist(Math.sign(deg) * Math.PI / 180); r.update(1 / 60); } const held = turned(r); r.release(0); run(r, 1.2); return held; };
+    const held = dial(60);
+    check(held > 0.45 && held < 0.67 && turned(r) === 1, `turned 60° like a dial, the hotel turns with the fingers (${(held * 90).toFixed(0)}°) and settles on the next corner`);
+    dial(-60); check(turned(r) === 0, '...and back the other way');
+    dial(24); check(turned(r) === 0, 'let go after a small turn, it falls back to where it was');
+  }
+  // A swipe glides on and stops by itself, a finger put down stops it, a drag put down does not glide.
+  {
+    const swipe = (r, v, pause = 0) => { let t = 1000; r.touch(); for (let k = 0; k < 8; k++) { r.drag(v / 60, 0, t); r.update(1 / 60); t += 1000 / 60; } r.release(t - 1000 / 60 + pause); return r.centre[0]; };
+    const r = make(), from = swipe(r, 12); let before = from, back = false, fastest = 0;
+    check(r.debug.gliding, 'a swipe glides on after the finger lifts');
+    run(r, 3, () => { const x = r.centre[0]; back ||= x < before - 1e-9; fastest = Math.max(fastest, (x - before) * 60); before = x; });
+    const far = r.centre[0] - from;
+    check(!r.debug.gliding && !back && far > 1.5 && far < 5 && fastest < 13, `...${far.toFixed(1)} m further, slowing down to a stop, never quicker than the finger was`);
+    const x = r.centre[0]; run(r, 2); check(r.centre[0] === x && !r.returning, 'and there it stays: it never drifts back to the guest');
+    const q = make(); swipe(q, 12); run(q, 0.05); q.touch(); const at = q.centre[0]; run(q, 1);
+    check(q.centre[0] === at, 'a finger put down stops it at once');
+    const p = make(); const put = swipe(p, 12, 120); run(p, 1);
+    check(p.centre[0] === put, 'a drag that comes to rest before the finger lifts stays exactly where it was put');
+    const e = make(); for (let k = 0; k < 6; k++) { swipe(e, 90); run(e, 1.5); }
+    const [ax] = e.aim; check(ax <= 12 + c.panMargin + 1e-6, `however hard it is swiped, the middle of the screen stays by the hotel (${ax.toFixed(1)} m; its edge is at 12 m)`);
+    calm = true; const s = make(); const down = swipe(s, 12); run(s, 1); calm = false;
+    check(s.centre[0] === down, 'with Reduce Motion nothing glides on');
+  }
+  // Pinch: the floor under the point between the fingers stays under it, in and out, wherever they are.
+  {
+    // Where a point of the floor is on the screen (-1..1, up is +), for the camera as it stands.
+    const seen = ([x, z]) => {
+      const p = cam.position, f = [cam.at[0] - p.x, -p.y, cam.at[1] - p.z], n = Math.hypot(...f); f.forEach((v, i) => { f[i] = v / n; });
+      const rl = Math.hypot(f[2], f[0]), right = [-f[2] / rl, 0, f[0] / rl], up = [right[1] * f[2] - right[2] * f[1], right[2] * f[0] - right[0] * f[2], right[0] * f[1] - right[1] * f[0]];
+      const d = [x - p.x, -p.y, z - p.z], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], tan = Math.tan(c.fov * Math.PI / 360);
+      return [dot(d, right) / dot(d, f) / tan / cam.aspect, dot(d, up) / dot(d, f) / tan];
+    };
+    // ...and the floor under a point of the screen, found by trying (so the check does not lean on the camera's own sums).
+    const under = at => { let q = [...cam.at]; for (let k = 0; k < 60; k++) { const a = seen(q), b = seen([q[0] + 0.01, q[1]]), e = seen([q[0], q[1] + 0.01]), m = [(b[0] - a[0]) * 100, (e[0] - a[0]) * 100, (b[1] - a[1]) * 100, (e[1] - a[1]) * 100], det = m[0] * m[3] - m[1] * m[2], dx = at[0] - a[0], dy = at[1] - a[1]; q = [q[0] + (m[3] * dx - m[1] * dy) / det, q[1] + (m[0] * dy - m[2] * dx) / det]; } return q; };
+    let worst = 0;
+    for (const at of [[0.3, 0.2], [-0.4, -0.3], [0.05, 0.4]]) {
+      const r = make(), spot = under(at);
+      for (let k = 0; k < 12; k++) { r.zoomBy(1.04, at); r.update(1 / 60); const s = seen(spot); worst = Math.max(worst, Math.hypot((s[0] - at[0]) * 590, (s[1] - at[1]) * 410)); }
+    }
+    check(worst < 0.5, `a pinch zooms on the point between the fingers: the floor there moves at most ${worst.toFixed(2)} px`);
+    const r = make(); r.zoomBy(100); r.update(1 / 60); const near = r.distance; r.zoomBy(0.0001); r.update(1 / 60);
+    check(near === c.minDistance && r.distance === r.maxDistance, `from ${near} m out to the whole hotel (${r.maxDistance.toFixed(1)} m), and no further`);
+    const w = make(); w.wheelBy(0.8); let last = w.distance, steps = 0; run(w, 1, () => { if (w.distance > last + 1e-9) steps++; last = w.distance; });
+    check(Math.abs(w.distance - c.distance / 0.8) < 1e-6 && steps > 5, `a step of the wheel is eased over ${steps} frames and lands exactly`);
+  }
+  // Its own moves: following a walk, showing a room just opened, coming back to the guest.
+  {
+    const r = make(); let last = [...r.centre], v = 0, jump = 0;
+    const follow = k => { const [x, z] = r.centre, n = Math.hypot(x - last[0], z - last[1]) * 60; jump = Math.max(jump, Math.abs(n - v)); v = n; last = [x, z]; };
+    run(r, 4.5, k => { r.setFocus(Math.min(8, k * 3.2 / 60), 0); follow(k); });
+    check(Math.abs(r.centre[0] - 8) < 0.02 && jump < 0.6, `it follows a guest without a jolt (its speed never changes by more than ${jump.toFixed(2)} m/s in a frame)`);
+    r.showRooms([[4, -4, 12, 4], [4, 4, 12, 12]]); jump = 0; v = 0; last = [...r.centre]; let most = 0; const watch = k => { follow(k); most = Math.max(most, v); }; run(r, 0.25, watch); r.recentre(); run(r, 2.5, watch);
+    check(!r.returning && Math.hypot(r.centre[0] - 8, r.centre[1]) < 0.02 && r.distance === c.distance && jump < most * 0.35, `called back half way to showing a room, it turns round smoothly and is home (no frame changes its speed by more than ${(100 * jump / most).toFixed(0)}% of its quickest)`);
+    r.shake(); let off = 0; run(r, 0.5, () => { off = Math.max(off, Math.abs(cam.position.y - Math.sin(c.pitchDeg * Math.PI / 180) * c.distance)); });
+    const still = cam.position.y; calm = true; r.shake(); let none = 0; run(r, 0.5, () => { none = Math.max(none, Math.abs(cam.position.y - still)); }); calm = false;
+    check(off > 0.005 && off < 0.12 && none === 0, `a blow shakes the view a little (${(off * 100).toFixed(1)} cm), and not at all with Reduce Motion`);
+    // The opening of a match: the view comes in from further out and settles exactly on the standard one.
+    const place = () => [cam.position.x, cam.position.y, cam.position.z], apart = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+    r.reset(); r.update(1 / 60); const std = place();
+    r.arrive(); r.update(1 / 60); const first = apart(place(), std); let before = first, away = false, secs = 0;
+    while (r.debug.arriving && secs < 10) { r.update(1 / 60); secs += 1 / 60; const n = apart(place(), std); away ||= n > before + 1e-9; before = n; }
+    check(first > 6 && !away && secs > 1.5 && secs < 2.5 && apart(place(), std) < 1e-9 && r.distance === c.distance && turned(r) === 0,
+      `a match opens with the view coming in from ${first.toFixed(0)} m away, always closer, and settling in ${secs.toFixed(1)} s`);
+    r.arrive(); run(r, 0.2); r.touch(); let hurried = 0; while (r.debug.arriving && hurried < 10) { r.update(1 / 60); hurried += 1 / 60; }
+    calm = true; r.arrive(); r.update(1 / 60); const none2 = apart(place(), std); calm = false;
+    check(hurried < 0.5 && none2 < 1e-9, `a touch hurries it (${hurried.toFixed(1)} s), and with Reduce Motion there is none`);
+    r.rotate(1); r.zoomBy(0.5); r.reset(); r.update(1 / 60);
+    check(turned(r) === 0 && r.distance === c.distance && !r.returning && !r.debug.gliding, 'a new match starts from the standard view');
+  }
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL MOTION CHECKS PASSED');

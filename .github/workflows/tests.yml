@@ -1,5 +1,5 @@
 # A quiet safety net: the fast suites (the rules, the generated hotels, the computer guests, quick chat, the
-# profile, the avatars' catalogue and the achievements, the frame safety net, which sound each button makes, the corridors' flicker, the words that teach the
+# profile, the avatars' catalogue and the achievements, the frame safety net, which sound each button makes, the corridors' flicker, how a guest and the camera move, the words that teach the
 # game, what the public events may carry, Your record, the documents' facts, the engine's options for Co-op, and Co-op's
 # per-player view, referee, seam, fairness, connection and server suites) run on every push and
 # pull request, and a red cross on the commit says one of them failed. It only REPORTS. The live game is published straight from the main branch by GitHub Pages and
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false        # every suite reports, even if another one failed
       matrix:
-        suite: [rules-check, logic-check, bots-check, chat-check, profile-check, wardrobe-check, honours-check, crash-check, audio-buttons-check, audio-load-check, flicker-check, polish-check, howto-check, public-events-check, record-check, docs-check, strip-check, discard-clock-check, engine-options-check, view-check, referee-check, fairness-check, seam-check, connection-check, protocol-check, restore-check]
+        suite: [rules-check, logic-check, bots-check, chat-check, profile-check, wardrobe-check, honours-check, crash-check, audio-buttons-check, audio-load-check, flicker-check, motion-check, polish-check, howto-check, public-events-check, record-check, docs-check, strip-check, discard-clock-check, engine-options-check, view-check, referee-check, fairness-check, seam-check, connection-check, protocol-check, restore-check]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -16,7 +16,9 @@ graphics, the feel of play, the movements and the camera.
   lost). Dark rooms keep their numbers, and the guests' models and outfits are untouched, as the owner asked.
 - **Put right:** a room whose download fails stands whole in plain form and is replaced by itself (it stayed half empty
   until a reload).
-- **Tests:** TESTS_PLACEHOLDER
+- **Tests:** the 27 suites without a browser (`node tests/run-fast.mjs`; `motion-check` is new) and the 20 browser suites
+  (about 2,400 checks) pass on this version, and GitHub's own run is green; an independent reading of the whole change
+  found eight things, all put right. Speed on a real iPad can only be judged on one: the owner's check.
 - **Next:** the owner plays it on the iPad and says what they want more or less of; the numbers to turn are named at the end
   of the DECISIONS section. Still open from before: how Co-op opens (`ONLINE.server.open`), the button's name, the phone
   layout, the owner's account steps.

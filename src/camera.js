@@ -9,11 +9,20 @@
 // can never be dragged off the screen. The view never drifts back on its own: it returns to the active
 // guest only when told to (recentre: a new turn, a move, a meeting, or the "centre on me" button), and
 // after a door opens it eases to show the guest's room and the new one together (showRooms).
+//
+// How it moves: every move of its own is a spring (src/smooth.js), so it starts and stops softly and a new one takes
+// over from whatever it was doing without a jolt. Under the player's hands it is direct: the floor stays under the
+// finger, a pinch or the wheel zooms on the point between the fingers or under the pointer, two fingers turned like a
+// dial turn the hotel with them (let go, it settles on the nearest corner), and a swipe glides on a little and stops
+// at a touch. Zoomed in, it looks a little less steeply down, at the guests' faces rather than their hair.
 import * as THREE from 'three';
+import { damp } from './smooth.js';
+import { reducedMotion } from './motion.js';
 
 const QUARTER = Math.PI / 2;
 
 function smoothstep(t) { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); }
+const spring = () => ({ v: 0 });
 
 // The outline (convex hull) of the rooms' corners, on the ground: only these can be the first to leave
 // the screen as the view comes in, so only these need fitting.
@@ -31,15 +40,27 @@ function hull(rects) {
 export function createCameraRig(camera, cfg) {
   const c = cfg.camera;
   const pitch = THREE.MathUtils.degToRad(c.pitchDeg);
+  // Closer than the standard zoom the view tips up toward `closePitchDeg`; from there out it keeps the standard angle.
+  const closePitch = THREE.MathUtils.degToRad(c.closePitchDeg ?? c.pitchDeg);
+  const pitchAt = d => (d >= c.distance ? pitch : closePitch + (pitch - closePitch) * smoothstep((d - c.minDistance) / (c.distance - c.minDistance)));
   const base = THREE.MathUtils.degToRad(c.yawOffsetDeg || 0);   // a fixed turn of the whole view (0 = square on)
   const target = new THREE.Vector3();   // where the player is
   const focus = new THREE.Vector3();    // eased focus point (before pan)
   const pan = new THREE.Vector3();      // world-space offset of the view from the guest (drag, zoom-out)
   const offset = new THREE.Vector3();
   const aim = new THREE.Vector3();      // the ground point the camera looks at
-  let yawIndex = 0;
-  let yaw = 0, yawFrom = 0, yawTo = 0, yawT = 1;
+  let yawIndex = 0;            // the corner the view looks from (0..3)
+  let turns = 0;               // the same, never wrapped round: quarter turns made since the start (either way)
+  let yaw = 0, yawTo = 0, yawT = 1;       // yawT: 1 once a turn of the view has settled
   let distance = c.distance;
+  // The springs of its own moves (their speeds), and what the player's hands set going.
+  const sp = { fx: spring(), fz: spring(), px: spring(), pz: spring(), d: spring(), yaw: spring() };
+  const rest = () => { sp.px.v = sp.pz.v = sp.d.v = 0; };
+  let swipe = [];              // the last moments of a drag: { t, x, z } (world metres), for the glide when it is let go
+  const fling = { x: 0, z: 0 };           // that glide's speed (m/s)
+  let wheel = null;            // the wheel's zoom, eased: { to, at }
+  const twist = { on: false, sum: 0 };    // two fingers turning the view
+  const jolt = { t: 0, size: 0 };         // a short shake (an attack that lands)
   let followed = false;
   // An eased move of the view: to `aim` ([x, z] for focus + pan; null = back onto the guest) and, if
   // `dist` is set, to that zoom. null when the view is the player's.
@@ -147,6 +168,35 @@ export function createCameraRig(camera, cfg) {
     if (bd > 0) { pan.x = bx - hx - focus.x; pan.z = bz - hz - focus.z; }
   }
 
+  const stopFling = () => { fling.x = fling.z = 0; };
+
+  // Where the floor under a point of the screen (x, y in screen units, -1..1) lies from the aim point, at distance `d`.
+  function floorUnder(x, y, d) {
+    const w = yaw + base, tilt = pitchAt(d);
+    const sy = Math.sin(w), cy = Math.cos(w), cp = Math.cos(tilt), sn = Math.sin(tilt);
+    const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), tanH = tanV * camera.aspect;
+    // (the ray through the point: forward + right * x + up * y; the camera is `d` along (sy cp, sn, cy cp) from the aim)
+    const rx = -sy * cp + cy * x * tanH - sy * sn * y * tanV, ry = -sn + cp * y * tanV, rz = -cy * cp - sy * x * tanH - cy * sn * y * tanV;
+    const t = -sn * d / Math.min(ry, -0.05);
+    return [sy * cp * d + rx * t, cy * cp * d + rz * t];
+  }
+
+  // Change the distance to `d`, the floor under `at` staying where it is on the screen.
+  function zoomTo(d, at) {
+    const before = distance, max = fitDistance();
+    if (at) {
+      const y = yaw + base, a = ahead(before) - ahead(d), p = floorUnder(at[0], at[1], before), q = floorUnder(at[0], at[1], d);
+      pan.x += Math.sin(y) * a + p[0] - q[0]; pan.z += Math.cos(y) * a + p[1] - q[1];
+    }
+    distance = d;
+    if (rooms.length && d > before + 1e-6 && max > before + 1e-6) {
+      const k = Math.min(1, (d - before) / (max - before)), [ox, oz] = overview();
+      pan.x += (ox - (focus.x + pan.x)) * k;
+      pan.z += (oz - (focus.z + pan.z)) * k;
+    }
+    clampPan();
+  }
+
   const rig = {
     camera,
     get yaw() { return yaw + base; },
@@ -159,11 +209,11 @@ export function createCameraRig(camera, cfg) {
     get centre() { return [focus.x + pan.x, focus.z + pan.z]; },
     // (the ground point in the middle of the screen, look-ahead included: for the tests)
     get aim() { return [aim.x, aim.z]; },
-    get debug() { return { returning: !!glide, yawT, distance, maxDistance: fitDistance(), pan: [pan.x, pan.z], aim: [aim.x, aim.z], overview: overview() }; },
+    get debug() { return { returning: !!glide, yawT, distance, maxDistance: fitDistance(), pan: [pan.x, pan.z], aim: [aim.x, aim.z], overview: overview(), gliding: Math.hypot(fling.x, fling.z) > 0 || !!wheel, twisting: twist.on, pitch: THREE.MathUtils.radToDeg(pitchAt(distance)) }; },
 
     setFocus(x, z, immediate = false) {
       target.set(x, 0, z);
-      if (immediate || !followed) { focus.copy(target); followed = true; }
+      if (immediate || !followed) { focus.copy(target); followed = true; sp.fx.v = sp.fz.v = 0; }
     },
     // The revealed rooms' footprints, [minX, minZ, maxX, maxZ] each (call whenever the hotel grows,
     // or a new match starts).
@@ -175,47 +225,87 @@ export function createCameraRig(camera, cfg) {
       roomsVersion++;
     },
 
+    // A quarter turn of the view (the round buttons). However quickly it is asked again, it always ends square on a corner.
     rotate(steps) {
       const atLimit = rooms.length && distance >= fitDistance() - 0.05;
-      yawIndex = ((yawIndex + steps) % 4 + 4) % 4;
-      yawFrom = yaw;
-      yawTo = yaw + steps * QUARTER;
+      turns += steps;
+      yawIndex = ((turns % 4) + 4) % 4;
+      yawTo = turns * QUARTER;
       yawT = 0;
       // zoomed right out, the view stays the whole hotel: it eases to that turn's overview centre
-      if (atLimit) glide = { aim: overview(), dist: null };
+      if (atLimit) { glide = { aim: overview(), dist: null }; }
     },
     rotateLeft() { rig.rotate(1); },
     rotateRight() { rig.rotate(-1); },
 
-    // Pinch / mouse wheel. Zooming OUT also glides the view toward the middle of the hotel (the
-    // overview's centre), so that at the limit the whole revealed hotel is in view; zooming in keeps
-    // the view where it is.
-    zoomBy(factor) {
-      const max = fitDistance();
-      const before = distance;
-      distance = THREE.MathUtils.clamp(distance / factor, c.minDistance, max);
-      glide = null;
-      if (rooms.length && distance > before + 1e-6 && max > before + 1e-6) {
-        const k = (distance - before) / (max - before), [ox, oz] = overview();
-        pan.x += (ox - (focus.x + pan.x)) * k;
-        pan.z += (oz - (focus.z + pan.z)) * k;
+    // Two fingers turned like a dial (radians, clockwise on the screen): past a small dead zone (a pinch is never quite
+    // straight) the hotel turns with them. release() settles it on a corner.
+    twist(angle) {
+      twist.sum += angle;
+      if (!twist.on) {
+        if (Math.abs(twist.sum) < (c.twistFrom ?? 0.17)) return;
+        twist.on = true; sp.yaw.v = 0;
+        return;
       }
-      clampPan();
+      yaw += angle;
+      yawT = 0;
+    },
+
+    // Pinch, or any zoom at once. `at`: the point of the screen it zooms on, [x, y] in screen units (-1..1, up is +): the
+    // floor there stays where it is. Without it, the middle of the screen. Zooming OUT also glides the view toward the
+    // middle of the hotel (the overview's centre), so that at the limit the whole revealed hotel is in view.
+    zoomBy(factor, at = null) {
+      glide = null; wheel = null; rest();
+      zoomTo(THREE.MathUtils.clamp(distance / factor, c.minDistance, fitDistance()), at);
+    },
+    // The mouse wheel: the same, eased over a moment (a wheel comes in steps).
+    wheelBy(factor, at = null) {
+      glide = null; stopFling(); rest();
+      wheel = { to: THREE.MathUtils.clamp((wheel?.to ?? distance) / factor, c.minDistance, fitDistance()), at };
     },
 
     // Shift the view by a world-space delta (the ground point under the finger stays put).
     panByWorld(dx, dz) {
       pan.x += dx; pan.z += dz;
-      glide = null;
+      glide = null; rest();
       clampPan();
     },
-    // Fingers lifted. (The view stays where it was left: it no longer drifts back by itself.)
-    release() {},
+    // The same under a finger (`now`: ms): the last moments are kept, for the glide when it is let go.
+    drag(dx, dz, now) {
+      stopFling();
+      rig.panByWorld(dx, dz);
+      swipe.push({ t: now, x: dx, z: dz });
+      while (swipe.length && now - swipe[0].t > 110) swipe.shift();
+    },
+    // A finger is down: whatever the view was gliding on with stops there.
+    touch() { stopFling(); wheel = null; swipe = []; twist.on = false; twist.sum = 0; },
+    // Fingers lifted (`now`: ms): a swipe glides on a little, a turn settles on a corner. The view then stays where it was
+    // left: it never drifts back to the guest by itself.
+    release(now = 0) {
+      const first = swipe[0], last = swipe[swipe.length - 1];
+      if (first && last && now - last.t < 45 && !reducedMotion()) {
+        const secs = Math.max(0.03, (now - first.t) / 1000);
+        let x = 0, z = 0;
+        for (const q of swipe) { x += q.x; z += q.z; }
+        const speed = Math.hypot(x, z) / secs, most = (c.flingMax ?? 34) * distance / c.distance;
+        if (speed > (c.flingFrom ?? 2.5) * distance / c.distance) { const k = Math.min(1, most / speed) / secs; fling.x = x * k; fling.z = z * k; }
+      }
+      swipe = [];
+      if (twist.on) {
+        const off = yaw - turns * QUARTER;
+        rig.rotate(Math.abs(off) > QUARTER / 2 ? Math.round(off / QUARTER) : Math.abs(off) > (c.twistTurn ?? 0.35) ? Math.sign(off) : 0);
+      }
+      twist.on = false; twist.sum = 0;
+    },
+    // A short shake (an attack that lands): `size` in metres at the standard zoom. None with Reduce Motion.
+    shake(size = 0.1) { if (!reducedMotion()) { jolt.t = 0.4; jolt.size = size; } },
 
     // Back to the active guest: the pan eases out (and, with `zoom`, the standard zoom comes back).
     recentre({ zoom = true, immediate = false } = {}) {
+      stopFling(); wheel = null;
       glide = { aim: null, dist: zoom ? c.distance : null };
       if (immediate) {
+        rest(); sp.fx.v = sp.fz.v = 0;
         pan.set(0, 0, 0);
         if (zoom) distance = c.distance;
         focus.copy(target);
@@ -230,43 +320,68 @@ export function createCameraRig(camera, cfg) {
       const v = fitView(list, yawTo + base, null, m);
       const dist = v.d > distance ? Math.min(v.d, fitDistance()) : null;
       const at = fitView(list, yawTo + base, dist ?? distance, m);
+      stopFling(); wheel = null;
       glide = { aim: [at.cx, at.cz], dist };
     },
 
     reset() {
       pan.set(0, 0, 0);
       distance = c.distance;
-      yawIndex = 0; yaw = 0; yawFrom = 0; yawTo = 0; yawT = 1;
+      yawIndex = turns = 0; yaw = 0; yawTo = 0; yawT = 1;
       focus.copy(target);
-      glide = null;
+      glide = null; wheel = null; swipe = []; twist.on = false; twist.sum = 0; jolt.t = 0;
+      stopFling(); rest();
+      sp.fx.v = sp.fz.v = sp.yaw.v = 0;
     },
 
     update(dt) {
-      if (yawT < 1) {
-        yawT = Math.min(1, yawT + dt / c.rotateDuration);
-        yaw = yawFrom + (yawTo - yawFrom) * smoothstep(yawT);
+      if (yawT < 1 && !twist.on) {
+        yaw = damp(yaw, yawTo, sp.yaw, c.rotateTime, dt);
+        if (Math.abs(yawTo - yaw) < 5e-4) { yaw = yawTo; yawT = 1; sp.yaw.v = 0; }
       }
-      focus.lerp(target, 1 - Math.exp(-c.followLerp * dt));
+      focus.x = damp(focus.x, target.x, sp.fx, c.followTime, dt);
+      focus.z = damp(focus.z, target.z, sp.fz, c.followTime, dt);
       if (glide) {
-        const k = 1 - Math.exp(-(c.returnLerp ?? 3.5) * dt);
         const gx = glide.aim ? glide.aim[0] - focus.x : 0, gz = glide.aim ? glide.aim[1] - focus.z : 0;
-        pan.x += (gx - pan.x) * k; pan.z += (gz - pan.z) * k;
-        if (glide.dist != null) distance += (glide.dist - distance) * k;
+        pan.x = damp(pan.x, gx, sp.px, c.returnTime, dt); pan.z = damp(pan.z, gz, sp.pz, c.returnTime, dt);
+        if (glide.dist != null) distance = damp(distance, glide.dist, sp.d, c.returnTime, dt);
         if (Math.hypot(gx - pan.x, gz - pan.z) < 0.02 && (glide.dist == null || Math.abs(distance - glide.dist) < 0.02)) {
           pan.x = gx; pan.z = gz;
           if (glide.dist != null) distance = glide.dist;
-          glide = null;
+          glide = null; rest();
         }
       }
+      if (wheel) {
+        const left = Math.log(wheel.to / distance);
+        if (Math.abs(left) < 0.002) { zoomTo(wheel.to, wheel.at); wheel = null; }
+        else zoomTo(distance * Math.exp(left * (1 - Math.exp(-dt / (c.wheelTime ?? 0.07)))), wheel.at);
+      }
+      if (fling.x || fling.z) {
+        pan.x += fling.x * dt; pan.z += fling.z * dt;
+        const k = Math.exp(-dt / (c.flingTime ?? 0.28));
+        fling.x *= k; fling.z *= k;
+        if (Math.hypot(fling.x, fling.z) < 0.12) stopFling();
+      }
       distance = Math.min(distance, fitDistance());   // (the hotel can shrink: a new match)
-      if (!glide) clampPan();
+      if (!glide) {
+        const px = pan.x, pz = pan.z;
+        clampPan();
+        // (a glide that meets the edge of the hotel goes on along it, or stops)
+        if (dt > 0 && (fling.x || fling.z)) { fling.x += (pan.x - px) / dt; fling.z += (pan.z - pz) / dt; if (Math.hypot(fling.x, fling.z) < 0.3) stopFling(); }
+      }
 
-      const y = yaw + base;
+      const y = yaw + base, tilt = pitchAt(distance);
       const a = ahead(distance);
       aim.set(focus.x + pan.x + Math.sin(y) * a, 0, focus.z + pan.z + Math.cos(y) * a);
-      offset.set(Math.sin(y) * Math.cos(pitch), Math.sin(pitch), Math.cos(y) * Math.cos(pitch)).multiplyScalar(distance);
+      offset.set(Math.sin(y) * Math.cos(tilt), Math.sin(tilt), Math.cos(y) * Math.cos(tilt)).multiplyScalar(distance);
       camera.position.copy(aim).add(offset);
       camera.lookAt(aim);
+      if (jolt.t > 0) {
+        jolt.t = Math.max(0, jolt.t - dt);
+        const k = jolt.size * (jolt.t / 0.4) ** 2 * distance / c.distance, w = jolt.t * 62;
+        camera.position.x += Math.cos(y) * Math.sin(w) * k; camera.position.z -= Math.sin(y) * Math.sin(w) * k;
+        camera.position.y += Math.cos(w * 0.8) * k * 0.7;
+      }
       // Zoomed far out, the far side of a big hotel must not be clipped away.
       const far = Math.max(c.far, distance * 2 + 60);
       if (Math.abs(camera.far - far) > 1) { camera.far = far; camera.updateProjectionMatrix(); }

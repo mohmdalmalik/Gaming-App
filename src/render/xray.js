@@ -1,3 +1,5 @@
+// What every room material's shader carries: the see-through window and the room light.
+//
 // See-through window. Whatever stands between the camera and the active guest (a wardrobe or
 // bookcase on the near side of the room, a tall cabinet in the next room, a side wall while the
 // guest crosses a doorway) is faded out in a soft oval around the guest, so the guest is never
@@ -17,16 +19,70 @@ const uniforms = {
   uXrBR: { value: new THREE.Vector2(1, 1) },
 };
 
-const VERT_HEAD = 'varying vec4 vXrClip;\nvarying float vXrY;\nvarying float vXrDepth;\n';
+// The room light. The rooms' light is baked by their lamps alone (tools/room-pipeline): beside a lamp it runs hot, and a
+// face no lamp reaches, the back of a bookcase, the outside of a wall, is pure black. So the baked light is shaped a little
+// here, in the same few shader lines every room already runs: what is brighter than `knee` rolls off softly instead of
+// burning out, its orange is calmed, and every face gets a small fill from the side it is seen from (most on what faces the
+// view, a little less on what faces away from up). The fill is a share of the room's own exposure, so a dark room stays
+// dark and a flickering one flickers whole. Which way a face looks is worked out from the picture itself (the models carry
+// no normals). No extra draw call, texture or program.
+export const ROOM_LIGHT = {
+  uRlShape: { value: new THREE.Vector4(0.085, 0.92, 0.55, 0.86) },   // fill, knee, how far past the knee it can go, how much of the light's colour stays
+  uRlFill: { value: new THREE.Color(1.0, 0.93, 0.9) },               // the fill's colour
+};
+
+// Wallpaper. Where a room model's vertex colour carries alpha 0 (bakedRoom.js paints the middles of the wall panels so), a fine
+// pattern is drawn over it in the room's line colour: `uWall` = that colour and which pattern (WALL_PATTERNS). It is drawn
+// from where the wall stands (its repeat divides a tile's 8 m, so it meets at every corner whichever way a tile is turned)
+// and fades out where it would be finer than the picture can show.
+export const WALL_PATTERNS = { fans: 1, lattice: 2, stripes: 3 };
+const PLAIN = { value: new THREE.Vector4(0, 0, 0, 0) };
+
+const VERT_HEAD = 'varying vec4 vXrClip;\nvarying vec3 vXrW;\nvarying float vXrDepth;\n';
 const VERT_BODY = `
   vXrClip = gl_Position;
-  vXrY = (modelMatrix * vec4(transformed, 1.0)).y;
+  vXrW = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vXrDepth = -mvPosition.z;
 `;
 const FRAG_HEAD = `varying vec4 vXrClip;
-varying float vXrY;
+varying vec3 vXrW;
 varying float vXrDepth;
+uniform vec4 uRlShape; uniform vec3 uRlFill;
+vec3 roomLight(vec3 l, float exposure) {
+  vec3 toEye = normalize(cameraPosition - vXrW);
+  vec3 n = normalize(cross(dFdx(vXrW), dFdy(vXrW)));
+  n *= sign(dot(n, toEye) + 1e-5);
+  float facing = 0.42 + 0.4 * max(dot(n, normalize(vec3(toEye.x, 0.25, toEye.z))), 0.0) + 0.18 * n.y;
+  float grey = dot(l, vec3(0.2126, 0.7152, 0.0722));
+  l = mix(vec3(grey), l, uRlShape.w) + uRlFill * (uRlShape.x * exposure * facing);
+  float top = max(l.r, max(l.g, l.b)), over = max(top - uRlShape.y, 0.0);
+  return l * ((min(top, uRlShape.y) + over / (1.0 + over / uRlShape.z)) / max(top, 1e-4));
+}
 uniform vec4 uXrA; uniform vec2 uXrAR; uniform vec4 uXrB; uniform vec2 uXrBR;
+uniform vec4 uWall;
+float wallLine(float d, float px) { return 1.0 - smoothstep(0.004, 0.004 + px, abs(d)); }
+vec3 wallpaper(vec3 base) {
+  vec3 nx = dFdx(vXrW), ny = dFdy(vXrW), n = abs(cross(nx, ny));
+  vec2 p = vec2(n.x > n.z ? vXrW.z : vXrW.x, vXrW.y);
+  float px = max(length(nx) + length(ny), 0.004) * 0.75, k = 0.0;
+  if (uWall.w < 1.5) {
+    // overlapping fans, 0.5 m wide, in rows 0.25 m high, each with two ribs inside
+    float row = floor(p.y / 0.25), f = p.y - row * 0.25, odd = mod(row, 2.0) * 0.25;
+    float d = length(vec2(mod(p.x + odd, 0.5) - 0.25, f));
+    if (d > 0.25) d = length(vec2(mod(p.x + odd + 0.25, 0.5) - 0.25, 0.25 - f));
+    k = max(wallLine(d - 0.244, px), max(wallLine(d - 0.165, px), wallLine(d - 0.085, px)) * 0.6);
+  } else if (uWall.w < 2.5) {
+    // a diamond lattice with a small stud where the lines cross
+    vec2 q = abs(fract(vec2(p.x + p.y, p.x - p.y) / 0.25) - 0.5) * 0.25;
+    vec2 e = 0.125 - q;
+    k = max(max(wallLine(e.x, px), wallLine(e.y, px)) * 0.7, 1.0 - smoothstep(0.016, 0.016 + px, length(e)));
+  } else {
+    // pairs of thin stripes
+    float x = abs(fract(p.x / 0.25) - 0.5) * 0.25;
+    k = max(wallLine(x - 0.012, px), wallLine(x - 0.105, px) * 0.5);
+  }
+  return mix(base, uWall.rgb, k * 0.55 * (1.0 - smoothstep(0.02, 0.05, px)));
+}
 float xrOpen(vec4 c, vec2 r, vec2 ndc) {
   if (c.w < 0.5 || vXrDepth > c.z) return 1.0;
   return smoothstep(0.62, 1.0, length((ndc - c.xy) / r));
@@ -34,7 +90,7 @@ float xrOpen(vec4 c, vec2 r, vec2 ndc) {
 float xrB2(vec2 v) { return fract(v.x * 0.5 + v.y * v.y * 0.75); }
 `;
 const FRAG_BODY = `
-  if (vXrY > 0.06) {
+  if (vXrW.y > 0.06) {
     vec2 xrNdc = vXrClip.xy / vXrClip.w;
     float xrKeep = min(xrOpen(uXrA, uXrAR, xrNdc), xrOpen(uXrB, uXrBR, xrNdc));
     if (xrKeep < 0.999) {
@@ -45,16 +101,24 @@ const FRAG_BODY = `
   }
 `;
 
+// (three.js's own line for a light map, in the unlit material the rooms use; only there: a door leaf has none)
+const BAKED = 'reflectedLight.indirectDiffuse += lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI;';
+
 // Add the see-through window to a material (room models, door leaves). Shares one set of uniforms.
 export function applyXray(material) {
   if (material.userData.xray) return material;
   material.userData.xray = true;
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, ROOM_LIGHT, { uWall: material.userData.wall || PLAIN });
     shader.vertexShader = VERT_HEAD + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\n${VERT_BODY}`);
-    shader.fragmentShader = FRAG_HEAD + shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG_BODY}`);
+    shader.fragmentShader = FRAG_HEAD + shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG_BODY}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+#ifdef USE_COLOR_ALPHA
+  if (vColor.a < 0.5 && uWall.w > 0.5) diffuseColor.rgb = wallpaper(diffuseColor.rgb);
+#endif`)
+      .replace(BAKED, 'reflectedLight.indirectDiffuse += roomLight(lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI, lightMapIntensity * RECIPROCAL_PI);');
   };
-  material.customProgramCacheKey = () => 'xray1';
+  material.customProgramCacheKey = () => 'xray2';
   return material;
 }
 

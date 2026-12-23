@@ -189,10 +189,8 @@ export function createLampHalos(scene) {
             view.lampRoot?.updateWorldMatrix(true, !chain);
             if (chain) for (const o of chain) o.updateWorldMatrix(false, false, true);
           }
-          // a flickering room's halos follow its bulb: the level mood.js put in its light map (bakedScale)
-          bulb = 1;
-          const b = view.room.mood?.flicker && view.bakedMats?.[0];
-          if (b) bulb = clamp((b.mat.lightMapIntensity / b.base - 0.45) / 0.55, 0, 1);
+          // a flickering room's halos follow its bulb, and so do a new room's as its lamps come on (mood.js)
+          bulb = clamp(view.bulb ?? 1, 0, 1);
         }
         let k = 0;
         if (roomOn && shownUp(it.node)) {

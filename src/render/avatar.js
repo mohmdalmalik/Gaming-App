@@ -31,21 +31,26 @@ import { item } from '../data/wardrobe.js';
 //         room is (a navy suit is only lifted a little; a dark room still looks dark around the guest)
 //   sat   colour richness: 1 leaves the colours as painted, more makes them richer (the owner's character sheets are
 //         saturated); the menu's lobby and the Wardrobe leave it out (= 1)
-export const GAME_RIM = { color: '#ffe2b8', rim: 0.5, fill: 0.42, sat: 1.3 };
+//   cap   how bright the hotel's lamps may light a guest before it rolls off softly (0 or left out: no limit): a guest
+//         walking past a wall lamp keeps the colour of their clothes instead of flashing pale
+export const GAME_RIM = { color: '#ffe2b8', rim: 0.5, fill: 0.42, sat: 1.3, cap: 0.62 };
+const CAP = `
+      { float top = max(outgoingLight.r / max(diffuseColor.r, 0.02), max(outgoingLight.g / max(diffuseColor.g, 0.02), outgoingLight.b / max(diffuseColor.b, 0.02)));
+        if (uRim.w > 0.0 && top > uRim.w) outgoingLight *= (uRim.w + (top - uRim.w) / (1.0 + (top - uRim.w) * 2.5)) / top; }`;
 export function guestLight(m, rim = GAME_RIM) {
-  const color = new THREE.Color(rim.color), k = new THREE.Vector3(rim.rim, rim.fill, rim.sat ?? 1);
+  const color = new THREE.Color(rim.color), k = new THREE.Vector4(rim.rim, rim.fill, rim.sat ?? 1, rim.cap ?? 0);
   m.onBeforeCompile = shader => {
     shader.uniforms.uRimColor = { value: color };
     shader.uniforms.uRim = { value: k };
-    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform vec3 uRim;\n' + shader.fragmentShader
+    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform vec4 uRim;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
       diffuseColor.rgb = max(mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, uRim.z), 0.0);`)
-      .replace('#include <opaque_fragment>', `
+      .replace('#include <opaque_fragment>', `${CAP}
       float rimK = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
       outgoingLight += uRimColor * rimK * uRim.x * (0.35 + 0.65 * diffuseColor.rgb) + diffuseColor.rgb * uRim.y;
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'guestLight2';     // (the same look as a guest's own material, for a whole-guest file)
+  m.customProgramCacheKey = () => 'guestLight3';     // (the same look as a guest's own material, for a whole-guest file)
   return m;
 }
 
@@ -57,22 +62,22 @@ function guestMaterial({ palette = WHITE, rim = GAME_RIM, color = 0xffffff, side
   const m = new THREE.MeshLambertMaterial({ color, vertexColors: true, side });
   m.name = name;
   const r = rim || { color: '#000000', rim: 0, fill: 0 };
-  const uniforms = { uPalette: { value: palette }, uRimColor: { value: new THREE.Color(r.color) }, uRim: { value: new THREE.Vector3(r.rim, r.fill, r.sat ?? 1) } };
+  const uniforms = { uPalette: { value: palette }, uRimColor: { value: new THREE.Color(r.color) }, uRim: { value: new THREE.Vector4(r.rim, r.fill, r.sat ?? 1, r.cap ?? 0) } };
   m.userData.palette = palette;
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = `attribute float paletteSlot;\nuniform vec3 uPalette[${PALETTE_SIZE}];\nvarying vec3 vPalette;\n` + shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
       vPalette = uPalette[int(paletteSlot + 0.5)];`);
-    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform vec3 uRim;\nvarying vec3 vPalette;\n' + shader.fragmentShader
+    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform vec4 uRim;\nvarying vec3 vPalette;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
       diffuseColor.rgb *= vPalette;
       diffuseColor.rgb = max(mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, uRim.z), 0.0);`)
-      .replace('#include <opaque_fragment>', `
+      .replace('#include <opaque_fragment>', `${CAP}
       float rimK = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
       outgoingLight += uRimColor * rimK * uRim.x * (0.35 + 0.65 * diffuseColor.rgb) + diffuseColor.rgb * uRim.y;
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'guestPalette2';
+  m.customProgramCacheKey = () => 'guestPalette3';
   return m;
 }
 

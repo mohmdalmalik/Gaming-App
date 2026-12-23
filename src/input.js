@@ -1,10 +1,12 @@
 // Touch + mouse input for the 3D view. Emits high-level gestures:
 //   onTap(x, y)                   one finger / left click, without dragging
-//   onPinch(factor)               two fingers apart (>1) or together (<1); also trackpad pinch
+//   onTouch()                     the first finger (or button) goes down
+//   onPinch(factor, x, y)         two fingers apart (>1) or together (<1), and the point between them; also trackpad pinch
+//   onTwist(angle)                two fingers turned like a dial (radians since the last call, clockwise on the screen)
 //   onDrag(fromX, fromY, toX, toY) a drag — one finger or two, or any mouse button — pans the view
 //                                 (screen px). A one-finger drag starts once the finger has moved more
 //                                 than a tap may (tapMaxMove), so a tap is never taken for a drag.
-//   onWheel(deltaY)               mouse wheel (pixels, normalised)
+//   onWheel(deltaY, x, y)         mouse wheel (pixels, normalised), and where the pointer is
 //   onGestureEnd()                all fingers / buttons released
 // Uses Pointer Events, which cover touch and mouse on iPad Safari and desktop browsers.
 
@@ -24,7 +26,7 @@ export function createInput(element, handlers, opts = {}) {
 
   function pinchState() {
     const [a, b] = [...pointers.values()];
-    return { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    return { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, angle: Math.atan2(b.y - a.y, b.x - a.x) };
   }
 
   function onDown(e) {
@@ -36,6 +38,7 @@ export function createInput(element, handlers, opts = {}) {
     if (pointers.size === 1) {
       tapCandidate = e.button === 0 && performance.now() - lastMultiEnd > multiCooldown ? e.pointerId : null;
       becameMulti = false;
+      handlers.onTouch?.();
     } else {
       tapCandidate = null;
       becameMulti = true;
@@ -53,8 +56,10 @@ export function createInput(element, handlers, opts = {}) {
 
     if (pointers.size === 2 && pinch) {
       const now = pinchState();
-      if (pinch.dist > 0 && now.dist > 0) handlers.onPinch?.(now.dist / pinch.dist);
+      if (pinch.dist > 0 && now.dist > 0) handlers.onPinch?.(now.dist / pinch.dist, now.mx, now.my);
       handlers.onDrag?.(pinch.mx, pinch.my, now.mx, now.my);
+      // (fingers close together turn wildly for a small move: only a pair a thumb's width apart or more is a dial)
+      if (now.dist > 60) handlers.onTwist?.(Math.atan2(Math.sin(now.angle - pinch.angle), Math.cos(now.angle - pinch.angle)));
       pinch = now;
     } else if (pointers.size === 1 && !becameMulti && (p.type !== 'mouse' || (e.buttons & 7))) {
       // One finger (or a held mouse button) dragging the hotel: pan, once it has moved further than a tap
@@ -86,8 +91,8 @@ export function createInput(element, handlers, opts = {}) {
     if (!enabled) return;
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * window.innerHeight : e.deltaY;
     // ctrlKey + wheel is how Chrome/Firefox report a trackpad pinch.
-    if (e.ctrlKey) handlers.onPinch?.(Math.exp(-dy * 0.01));
-    else handlers.onWheel?.(dy);
+    if (e.ctrlKey) handlers.onPinch?.(Math.exp(-dy * 0.01), e.clientX, e.clientY);
+    else handlers.onWheel?.(dy, e.clientX, e.clientY);
   }
 
   // Safari (desktop trackpad) reports pinches as gesture events. On iPad these fire alongside
@@ -96,7 +101,7 @@ export function createInput(element, handlers, opts = {}) {
   function onGestureChange(e) {
     prevent(e);
     if (!enabled || pointers.size > 0) return;
-    if (e.scale > 0) handlers.onPinch?.(e.scale / gestureScale);
+    if (e.scale > 0) handlers.onPinch?.(e.scale / gestureScale, e.clientX, e.clientY);
     gestureScale = e.scale;
   }
 

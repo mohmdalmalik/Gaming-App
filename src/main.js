@@ -32,11 +32,14 @@ import { createCharacterView } from './render/characterView.js';
 import { createSearchMarks } from './render/searchMarks.js';
 import { createPathPreview } from './render/pathPreview.js';
 import { createFog } from './render/fog.js';
+import { createGround } from './render/ground.js';
 import { createLampHalos } from './render/lampHalos.js';
 import { easeOutCubic } from './render/materials.js';
 import { createCameraRig } from './camera.js';
 import { createInput } from './input.js';
 import { createPlayer } from './player.js';
+import { createManners } from './manners.js';
+import { createStageCues } from './stageCues.js';
 import { createDiscovery } from './discovery.js';
 import { createHud } from './hud.js';
 import { createMap } from './map.js';
@@ -332,6 +335,7 @@ const searchMarks = createSearchMarks(floor, view.scene);
 const confirmBarEl = document.getElementById('confirm-bar');
 const pathPreview = createPathPreview(view.scene, view.camera, view.renderer.domElement, container,
   () => (confirmBarEl.hidden ? null : confirmBarEl.getBoundingClientRect()));
+const groundPlan = createGround(view.scene, cfg);           // the dark floor the hotel stands on, with its plan
 const fog = createFog(view.scene, view.camera, cfg);        // the fogged rooms beyond closed doors
 const screenTags = createScreenTags(document, container, view.camera);   // the tags over the view, under the HUD
 const guestTags = createGuestTags(cfg);                     // names, zoomed far out (one tag per room)
@@ -340,6 +344,16 @@ const perfStats = createPerfStats(document, view.renderer, params.get('stats') =
 const mood = createMood(roomViews, view.hemi, cfg, view.scene);
 const halos = createLampHalos(view.scene);                  // the glow round every lamp and sconce (one draw call)
 const rig = createCameraRig(view.camera, cfg);
+// How the guests carry themselves (pictures only): who they turn to and look at, and their small gestures.
+const manners = createManners();
+const stageCues = createStageCues({
+  state, floor,
+  spotOf: id => searchSpotOf(floor.rooms.get(id))?.center ?? null,
+  placeOf: seat => (movers[seat] ? [movers[seat].x, movers[seat].z] : null),
+  attend: (seat, x, z, secs) => manners.attend(seat, x, z, secs),
+  play: (seat, name) => characters[seat]?.play?.(name),
+  shake: size => rig.shake(size),
+});
 // What the camera follows (focusIndex): the active guest — on another guest's turn too, unless the
 // player chose "Stay on me" in Settings — while they walk; once they stand still, at most FOLLOW_SLACK m
 // (at the default zoom; more when zoomed in) from the centre of their room. (Guests stand in the middle
@@ -354,7 +368,9 @@ function followPoint() {
   const i = focusIndex();
   const m = movers[i];
   const room = floor.rooms.get(state.players[i].currentRoom);
-  if (!room || m.walking || m.path.length) return [m.x, m.z];
+  // (walking: aimed a little ahead of them, so they stay in the middle although the view follows softly)
+  if (m.walking || m.path.length) { const lead = m.pace * cfg.camera.leadTime; return [m.x + Math.sin(m.heading) * lead, m.z + Math.cos(m.heading) * lead]; }
+  if (!room) return [m.x, m.z];
   const [cx, cz] = room.center;
   const dx = m.x - cx, dz = m.z - cz, d = Math.hypot(dx, dz);
   const zoom = cfg.camera.distance / rig.distance;
@@ -1301,11 +1317,6 @@ function showEvent(e) {
       if (a && b && focusIndex() === by) rig.showRooms([rect(a), rect(b)]);
       return;
     }
-    case 'search': {        // (the guest turns to face the furniture it searched)
-      const spot = state.activeIndex === by ? searchSpotOf(floor.rooms.get(e.room)) : null;
-      if (spot) faceTowards(spot.center);
-      return;
-    }
     case 'mirror': {
       // The player was looked at: told at once (the feed says it too), not again at their next turn.
       if (e.target !== humanSeat || !P) return;
@@ -1432,9 +1443,7 @@ function onSearchSpot() {
   const gate = canSearch(state, floor, player);
   if (!gate.ok) { hud.toast(SEARCH_FAIL[gate.reason] || 'Cannot search now.'); return; }
   hud.hideConfirm(); selectedMove = null;
-  const spot = searchSpotOf(floor.rooms.get(player.currentRoom));
-  if (spot) faceTowards(spot.center);
-  onSearch();
+  onSearch();      // (the guest turns to the furniture: src/stageCues.js)
 }
 
 // The furniture the icon rests on was tapped: the same as tapping the icon. In an Infirmary or the Switchboard that
@@ -1444,11 +1453,7 @@ function onSpotTap() {
   if (job === 'infirmary' || job === 'switchboard') onRoom(); else onSearchSpot();
 }
 
-// Turn the active guest to look at a point (the furniture they search).
-function faceTowards([x, z]) {
-  const m = activeMover();
-  if (Math.hypot(x - m.x, z - m.z) > 0.05) m.heading = Math.atan2(x - m.x, z - m.z);
-}
+
 
 function onUseBandage(cardId) {
   if (!myTurn() || !inActionPhase) return;
@@ -2128,6 +2133,13 @@ function screenToGround(x, y, out = hitA) {
   return raycaster.ray.intersectPlane(ground, out) ? out : null;
 }
 
+// A point of the page in screen units (-1..1, up is +), for the camera; null outside the view or unknown.
+function screenUnits(x, y) {
+  const r = view.renderer.domElement.getBoundingClientRect();
+  if (!(x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return null;
+  return [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2];
+}
+
 function groundToScreen(x, z) {
   const rect = view.renderer.domElement.getBoundingClientRect();
   const v = new THREE.Vector3(x, 0, z).project(view.camera);
@@ -2413,16 +2425,18 @@ createInput(view.renderer.domElement, {
     queuedTap = null;
     tapTarget(t);
   },
-  onPinch(factor) { if (running) { rig.zoomBy(factor); camTouchedIn = gameToken; } },
+  onTouch() { rig.touch(); },
+  onPinch(factor, x, y) { if (running) { rig.zoomBy(factor, screenUnits(x, y)); camTouchedIn = gameToken; } },
+  onTwist(angle) { if (running) { rig.twist(angle); camTouchedIn = gameToken; } },
   onDrag(fromX, fromY, toX, toY) {
     if (!running) return;
     camTouchedIn = gameToken;
     const a = screenToGround(fromX, fromY, hitA);
     const b = screenToGround(toX, toY, hitB);
-    if (a && b) rig.panByWorld(a.x - b.x, a.z - b.z);
+    if (a && b) rig.drag(a.x - b.x, a.z - b.z, performance.now());
   },
-  onWheel(deltaY) { if (running) { rig.zoomBy(Math.exp(-deltaY * 0.0015)); camTouchedIn = gameToken; } },
-  onGestureEnd() { rig.release(); },
+  onWheel(deltaY, x, y) { if (running) { rig.wheelBy(Math.exp(-deltaY * 0.0015), screenUnits(x, y)); camTouchedIn = gameToken; } },
+  onGestureEnd() { rig.release(performance.now()); },
 });
 
 hud.on('rotateLeft', () => { rig.rotateLeft(); camTouchedIn = camButtonIn = gameToken; });
@@ -2707,13 +2721,20 @@ function frameLoop(now) {
   step('rooms', () => { for (const rv of roomViews.values()) rv.update(dt); });
   step('doorways', () => doorways.update(time, dt, roomViews));
   step('path', () => pathPreview.update(selectedMove && hud.confirmOpen && !activeMover().walking ? selectedMove : null, time));
+  step('ground', () => groundPlan.update(roomViews));
   step('fog', () => fog.update(floor, me(), { time, dt, held: heldAt }));
-  step('mood', () => { const fi = focusIndex(); mood.update(state.players[fi].currentRoom, dt, time, movers[fi]); });
+  step('mood', () => { const fi = focusIndex(); mood.update(state.players[fi].currentRoom, dt, time, movers[fi], Math.min(1, Math.max(0, (rig.distance - cfg.camera.distance) / 9))); });
   step('cutaway', () => updateCutaway(roomViews, rig, state, cfg, dt));
   // Red eyes on the player's own guest, on their own screen, while possessed — and then also on every
   // guest they KNOW is possessed (approved; src/ui/allies.js); never in practice, and not on the old game
   // still drawn behind the menu (when the menu's lobby scene is not loaded).
   // (warmEyes: three frames behind the black screen at the start of a game, see warmUp)
+  step('manners', () => {
+    if (phase !== 'game') return;
+    stageCues.update(running);
+    manners.update(dt, { players: state.players, escaped: state.escaped, movers, figures: characters, yaw: rig.yaw, meeting: state.phase?.kind === 'meeting' ? state.phase.seats : null });
+    movers.forEach((m, i) => { if (state.players[i]?.alive) m.settle(dt); });
+  });
   step('guests', () => {
     const allies = redEyedAllies(state, me());
     characters.forEach((cv, i) => { cv.setPossessed(i === warmEyes || (phase === 'game' && !PRACTICE && (i === humanSeat ? !!state.players[i]?.possessed : allies.has(state.players[i]?.id)))); cv.setMisted(mistAt(movers[i].x, movers[i].z)); cv.update(movers[i], dt); });

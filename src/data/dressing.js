@@ -54,6 +54,20 @@ export const FLOOR_ART = {
   linenStore1: { art: 'linenStore' }, linenStore2: { art: 'linenStore' }, exit: { art: 'exit' },
   storage: { art: 'storage', gain: 1.45 }, housekeeping: { art: 'housekeeping', gain: 1.25 }, stairs: { art: 'stairs', gain: 1.6 },
 };
+// A room's own walls (graphics round 3, 23 Dec 2026): the middles of its wall panels, inside their walnut frames, in a colour
+// that goes with its floor and with a fine pattern drawn in `line`: 'fans', 'lattice' or 'stripes'. Laid over the baked
+// model as it loads (src/render/bakedRoom.js; the pattern is in the room shader, src/render/xray.js), so the baked light
+// stays and no model changes. Rooms not listed keep their walls: the lobby and the corridors are walnut, which is what
+// makes them read as hallways; the kitchen, the Infirmaries, the stores and the Fire Exit have tiles or plaster.
+export const WALLS = {
+  lounge: { colour: '#2f4a7c', line: '#c9a860', pattern: 'fans' },
+  library: { colour: '#2c5a3c', line: '#c4a45c', pattern: 'lattice' },
+  dining: { colour: '#6a2f5c', line: '#c99b6a', pattern: 'fans' },
+  switchboard: { colour: '#1f6468', line: '#c9a860', pattern: 'fans' },
+  ballroom: { colour: '#a5803f', line: '#ecd29a', pattern: 'stripes' },
+  cloakroom: { colour: '#7c5a26', line: '#d8b56c', pattern: 'lattice' },
+  suite416: { colour: '#9c5560', line: '#e6c2a6', pattern: 'stripes' },
+};
 for (const [id, exposure] of Object.entries(BAKED_TILES)) {
   roomDressings[id] = {
     style: 'baked', tile: true, exposure,
@@ -62,4 +76,5 @@ for (const [id, exposure] of Object.entries(BAKED_TILES)) {
   };
   const f = FLOOR_ART[id];
   if (f) Object.assign(roomDressings[id], { floorArt: `rooms/floors/${f.art}.jpg`, floorGain: f.gain ?? 1 });
+  if (WALLS[id]) roomDressings[id].wall = WALLS[id];
 }

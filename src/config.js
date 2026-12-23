@@ -20,13 +20,24 @@ export const config = {
                           // top and of the panel and the hand at the bottom
     lookAhead: 1.2,       // metres the view is aimed past the guest, toward the camera, so the guest's
                           // room sits a little above the middle of the screen (clear of the hand)
-    rotateDuration: 0.4,  // seconds for a 90° snap rotation
-    followLerp: 4,        // how quickly the focus point catches up with the player (per second)
+    closePitchDeg: 36,    // ...and the angle it tips up to when zoomed right in (the guests' faces, not their hair)
+    // The view's own moves are springs (src/smooth.js): the times are roughly how long each takes to get there (s).
+    rotateTime: 0.15,     // a quarter turn (all but still after about 0.45 s)
+    followTime: 0.34,     // catching up with the guest it follows...
+    leadTime: 0.26,       // ...aimed at where they will be this many seconds on, so a walk stays in the middle
+    returnTime: 0.4,      // easing back to the guest, or to a room just opened
+    wheelTime: 0.07,      // a step of the mouse wheel
+    // A swipe glides on after the finger lifts (none with Reduce Motion). Speeds in m/s at the standard zoom.
+    flingTime: 0.28,      // how long the glide lasts, roughly (s)
+    flingFrom: 2.5,       // slower than this is a drag put down, not a swipe
+    flingMax: 34,
+    // Two fingers turned like a dial (radians)
+    twistFrom: 0.17,      // a pinch is never quite straight: nothing turns until they have turned this far
+    twistTurn: 0.35,      // let go past this, the view goes on to the next corner; short of it, back
     panMargin: 1.5,       // how far past the edge of a revealed room the middle of the screen can be
                           // dragged at the standard zoom (m; a little more when zoomed out), so the
                           // hotel never leaves the screen. The view stays where it is left; it comes back
                           // to the guest only on a new turn, a move, a meeting or the "centre on me" button
-    returnLerp: 3.5,      // how quickly it eases back to the guest then (per second)
     showMargin: { x: 0.96, top: 0.84, bottom: 0.66 },   // the same for the guest's room + a room just
                           // opened, shown together after a door opens (looser: it may touch the interface)
     tagsFrom: 34,         // zoomed out past this distance, guests carry name tags (src/ui/guestTags.js)
@@ -52,9 +63,17 @@ export const config = {
                           // inside a room), so a brisker pace keeps turns quick: 8 m between centres ≈ 2.8 s
                           // (was 2.5 / 3.2 s: the owner asked for a bit quicker, 15 Oct 2026). The computer
                           // guests walk a multiple of this (Settings: Bot speed), so they keep up with it
-    turnSpeed: 9,         // how quickly a character turns to face the walking direction (per second)
+    // How a walk starts, turns and ends (src/player.js). None of it changes how long a walk takes: the time spent
+    // easing in and braking is made up by a slightly quicker stride in between.
+    easeIn: 0.32,         // seconds to get up to speed (less on a very short walk)
+    easeOut: 0.42,        // seconds to brake onto the spot
+    cornerRadius: 0.4,    // corners are rounded from this far before to this far after them (m)
+    lookAhead: 0.24,      // a guest faces this far ahead along the line, so a turn starts before its corner (m)
+    turnTime: 0.11,       // how long a turn takes to settle while walking (s)...
+    turnMax: 13,          // ...and the quickest they spin round to set off (rad/s)
+    settleTime: 0.26,     // the same for a guest turning on the spot (toward a door, a drawer, another guest)
+    settleMax: 5,
     clearance: 0.3,       // minimum distance a character's centre keeps from walls and furniture
-    arriveDistance: 0.06, // how close counts as "reached the waypoint"
   },
 
   character: {
@@ -94,12 +113,13 @@ export const config = {
     maxPixelRatio: 1.5,   // iPads report 2; 1.5 keeps frames smooth (try 2 via __game.setPixelRatio)
     exposure: 1.0,        // overall brightness (tone mapping exposure)
     moodTint: 0.2,        // how much each room's greys lean toward its mood colour (0..1)
-    background: '#141318',
+    background: '#0d0e16',
     pointLightScale: 22,  // multiplies mood.intensity from the data file into Three.js light units
     lightPool: 8,         // point lights handed to the room lights nearest the camera (fixed count)
     hemisphere: { sky: '#ffffff', ground: '#3a3438', baseIntensity: 0.6 },
     ambientLerp: 1.5,     // how quickly the global light level follows the current room's mood (per second)
-    revealDuration: 0.6,  // seconds for a newly discovered room to "rise" into view
+    revealDuration: 0.75, // seconds for a newly discovered room to "rise" into view (its lamps come on after it: flicker.js)
+    aside: 0.8,           // how bright the rooms the guest is not in are drawn beside theirs (1: the same); all the same zoomed out
   },
 
   palette: {
@@ -115,6 +135,10 @@ export const config = {
   },
 
 
+  // The ground the hotel stands on (src/render/ground.js): the dark far off, near the walls, and the brass of the floor plan
+  // drawn faintly on it. `tile`: the grid the rooms are laid on (m).
+  ground: { far: '#0d0e16', near: '#262330', brass: '#c9a24e', tile: 8 },
+
   // The fogged, unknown room shown beyond every closed door that can still be opened (src/render/fog.js):
   // a soft, slowly drifting mist the size of a room. Beyond the doors of the active guest's own room it
   // is brighter, with a gently pulsing gold edge and an "Explore · 1 AP" tag; elsewhere it is dimmer.
@@ -125,9 +149,9 @@ export const config = {
       { y: 0.6, alpha: 0.32, scale: 0.9 },
       { y: 1.15, alpha: 0.16, scale: 0.78 },
     ],
-    mist: '#8a90a6',      // the wisps
-    deep: '#2a2d3a',      // between them
-    edge: '#ffcc66',      // the edge of a room you can explore now
+    mist: '#8f97b4',      // the wisps
+    deep: '#1f2233',      // between them
+    edge: '#ffd27a',      // the frame round a room you can explore now
     dim: 0.55,            // fog beyond other rooms' doors is this bright
     drift: 0.035,         // how fast the mist drifts
     fade: 0.6,            // seconds for a fog room to clear (its door opened) or to appear

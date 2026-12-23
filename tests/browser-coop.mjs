@@ -654,8 +654,9 @@ if (only.includes('demo')) {
     check(r.handBad === 0 && r.handChecks > 0, `the hand on screen was only ever the shown seat's own (${r.handChecks} looks)`);
     check(switches > 0, `the switch offered itself when a question waited on the other seat (${switches} times)`);
     check(!r.unshown.length, `every question reached the screen of the seat shown (the longest wait with none showing: ${(r.maxUnshownMs / 1000).toFixed(1)} s${r.unshown.length ? `; never shown for 20 s: ${r.unshown.join(', ')}` : ''})`);
-    const fin = await d.page.evaluate(() => ({ title: document.getElementById('end-title')?.textContent, restart: document.getElementById('btn-restart')?.textContent, menu: document.getElementById('btn-end-menu')?.textContent }));
-    check(fin.restart === T.match.end.playAgain && fin.menu === T.match.end.leave, `"${fin.title}" · ${fin.restart} · ${fin.menu}`);
+    // (the match can end while either seat is shown: the host may play again, sam goes back to the table)
+    const fin = await d.page.evaluate(() => ({ who: window.__game.state.players[window.__game.humanSeat()].name, title: document.getElementById('end-title')?.textContent, restart: document.getElementById('btn-restart')?.textContent, menu: document.getElementById('btn-end-menu')?.textContent }));
+    check(['tester', 'sam'].includes(fin.who) && fin.restart === (fin.who === 'tester' ? T.match.end.playAgain : T.match.end.backToTable) && fin.menu === T.match.end.leave, `${fin.who}'s end screen: "${fin.title}" · ${fin.restart} · ${fin.menu}`);
     await shoot('end', 'The review link: the end');
   } catch (err) { check(false, `demo: ${err.message.split('\n')[0]}`); await shoot('error', 'demo error').catch(() => {}); }
   consoleCheck([d], 'demo');

@@ -1459,8 +1459,6 @@ function onSpotTap() {
   if (job === 'infirmary' || job === 'switchboard') onRoom(); else onSearchSpot();
 }
 
-
-
 function onUseBandage(cardId) {
   if (!myTurn() || !inActionPhase) return;
   after(act({ k: 'card', type: 'bandage', card: cardId }), r => {

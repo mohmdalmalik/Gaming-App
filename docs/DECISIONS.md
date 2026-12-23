@@ -3321,15 +3321,16 @@ the hotel floated in a flat dark void. All of it is pictures and input: `src/gam
   all the camera's own moves. It starts and stops softly, takes over from a move in progress without a jolt, never
   overshoots, and gives the same path at any frame rate.
 - **Guests** (`src/player.js`): corners are rounded (`cornerRadius` 0.4 m, inside the planned line), a walk eases in and
-  brakes onto its spot, and a guest turns toward where they are about to go. **A walk still takes exactly distance /
-  speed**, because the referee, the bots and the Co-op pages time things by it (`walkMsPerRoom`): the time spent easing is
-  made up by a slightly quicker stride between. `tests/motion-check.mjs` walks random hotels and pins the time, the rooms
-  crossed, the free floor and the end point.
+  brakes onto its spot, and a guest turns toward where they are about to go. **A walk still takes distance / speed**
+  (within 0.2 s, the most for a guest who must first turn right round), because the referee, the bots and the Co-op pages
+  time things by it (`walkMsPerRoom`): the time spent easing is made up by a slightly quicker stride between.
+  `tests/motion-check.mjs` walks random hotels and pins the time, the rooms crossed, the free floor and the end point.
 - **Manners** (`src/manners.js`, `src/stageCues.js`): a guest turns to the door they open or the drawer they search and
   reaches for it, two guests who meet face each other, guests sharing a room stand like people talking, everyone glances
   at whoever walks past; a strike, a flinch and a fall. **They give nothing away**: they read only what the whole table
   can see (places, walks, the public meeting, `state.events`), and every guest behaves the same whoever they secretly
-  are. No bot, rule or message reads them.
+  are. No bot, rule or message reads them. `tests/motion-check.mjs` plays 16 whole matches with the players handed over
+  behind an alarm: reading anything but a guest's place, name tag and whether they live would fail it.
 - **The camera** (`src/camera.js`, `src/input.js`): the floor stays under the finger; a pinch or the wheel zooms on the
   point between the fingers or under the pointer; a swipe glides on and stops at a touch; two fingers turned like a dial
   (past 10 degrees, so a pinch never turns it) turn the hotel, and it settles on the nearest corner, so the view is still
@@ -3350,8 +3351,9 @@ the hotel floated in a flat dark void. All of it is pictures and input: `src/gam
   numbers**: the owner chose "darker dark rooms" in round 1.
 - **A new room's lamps come on** as it rises (`flicker.js` `lightsOn`, 1.15 s, two small catches). The limit for
   photosensitive viewers holds: the two flickering corridors start to flicker only once their lamps are on, because the
-  two together came to 3.5 flashes in the worst second (now 2.5; the limit is 3; `tests/flicker-check.mjs` measures it). And the rooms the guest is not in sit at 80% brightness (`cfg.render.aside`), so the eye goes to theirs; zoomed out, all the
-  same.
+  two together came to 3.5 flashes in the worst second (now 2.5; the limit is 3; `tests/flicker-check.mjs` measures it).
+- **The rooms the guest is not in** sit at 80% brightness (`cfg.render.aside`), so the eye goes to theirs; zoomed out,
+  all the same.
 - **Walls** (`WALLS` in `src/data/dressing.js`): seven rooms have panels in their own colour with a fine pattern (Lounge
   navy fans, Library green lattice, Dining Room aubergine fans, Switchboard petrol fans, Ballroom gold stripes, Cloakroom
   amber lattice, Suite 416 rose stripes). The model's own panel vertices are recoloured as it loads and the pattern is
@@ -3374,6 +3376,12 @@ the hotel floated in a flat dark void. All of it is pictures and input: `src/gam
 - **A room whose download fails** stands whole in plain form (floor and every piece of furniture) and is asked for again
   after 2, 4, 8 … at most 30 s, and at once when the device says it is online; the real room then takes its place
   (`src/render/roomDressing.js`, `bakedRoom.js`: a failed download is no longer remembered).
+- **Found by an independent reading of the whole change before publishing**, and fixed with a check each: a hard swipe into
+  the hotel's edge came back off it by up to half a metre; a guest who rang the Switchboard did not turn to its desk; the
+  found card's button did not take the keyboard focus; a room asked for again lost its floor during each try; the gold
+  glint ran on with Reduce Motion.
+- `tests/restore-check.mjs` spaced its server kills by up to 15 s and wanted five: on GitHub's faster machine the 20 matches
+  were over after four. They now come every 6 to 13 s.
 - The test browser (Chromium 159 in the cloud container) now prints a performance remark whenever a picture is read back,
   with v0.17 too: `tests/smoke-lib.mjs` `browserNote` skips that one line.
 

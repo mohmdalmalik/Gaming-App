@@ -12,13 +12,14 @@
 import { roomDressings } from '../data/dressing.js';
 import { dressBaked, dressBakedTile } from './bakedRoom.js';
 
-async function dressOne(view, floor, cfg, spec) {
+async function dressOne(view, floor, cfg, spec, again = false) {
   // Only baked rooms exist (src/data/dressing.js); a spec of any other style leaves the room as it is.
   if (spec.style !== 'baked') throw new Error(`no way to dress style "${spec.style}"`);
 
-  // Hide the greybox floor and furniture boxes while the model is on its way (dressBaked hides the rest once it is in);
-  // if it does not come, the whole greybox stands again, never half a room.
-  const standIn = [view.floorMesh, ...view.furniture.map(f => f.mesh)].filter(m => m?.visible);
+  // Hide the greybox floor and furniture boxes while the model is on its way (the loader hides everything once it is in);
+  // if it does not come, the whole greybox stands again, never half a room. (Asked for `again`: it stands meanwhile, so
+  // the room does not blink with every try.)
+  const standIn = again ? [] : [view.floorMesh, ...view.furniture.map(f => f.mesh)].filter(m => m?.visible);
   for (const m of standIn) m.visible = false;
 
   // A baked room: one model built and lit offline replaces the shell, the furniture and the decoration.
@@ -56,7 +57,7 @@ export async function dressRoom(view, floor, cfg, { standing = () => false, onLa
   const later = wait => {
     const again = () => {
       clearTimeout(timer); window.removeEventListener('online', again);
-      if (standing()) dressOne(view, floor, cfg, spec).then(onLate, () => later(Math.min(30000, wait * 2)));
+      if (standing()) dressOne(view, floor, cfg, spec, true).then(onLate, () => later(Math.min(30000, wait * 2)));
     };
     const timer = setTimeout(again, wait);
     window.addEventListener('online', again);

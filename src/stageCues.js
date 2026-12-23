@@ -16,7 +16,7 @@ export function createStageCues({ state, floor, spotOf, placeOf, attend, play, s
     unlock(e) { turnTo(e.by, floor.rooms.get(e.room)?.center, 1.8); play(e.by, 'reach'); },
     barricade(e) { turnTo(e.by, doorPoint(e.door), 1.8); play(e.by, 'reach'); },
     search(e) { turnTo(e.seat, spotOf(e.room), 2.2); play(e.seat, 'search'); },
-    switchboard(e) { turnTo(e.by, spotOf(e.room), 2); play(e.by, 'reach'); },
+    switchboard(e) { turnTo(e.by, spotOf(state.players[e.by]?.currentRoom), 2); play(e.by, 'reach'); },
     infirmary(e) { play(e.seat, 'cheer'); },
     trade(e) { turnTo(e.a, placeOf(e.b), 1.8); turnTo(e.b, placeOf(e.a), 1.8); play(e.a, 'nod'); play(e.b, 'nod'); },
     attack(e) {

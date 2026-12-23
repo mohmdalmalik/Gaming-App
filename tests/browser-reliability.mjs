@@ -358,7 +358,7 @@ check(!(await run.visible('#boot')) && !(await run.cardShown()), 'a direct link:
 }
 {
   // a decoration that keeps failing: the picture goes on, the camera moves, the card comes after repeats
-  await g(() => { const G = window.__game; G.crash.limits.step = { frames: 6, ms: 800 }; G.fog.update = () => { throw new TypeError('x.y is not a function'); }; });
+  await g(() => { const G = window.__game; window.__fogUpdate = G.fog.update; G.crash.limits.step = { frames: 6, ms: 800 }; G.fog.update = () => { throw new TypeError('x.y is not a function'); }; });
   const f0 = await frameNo(page);
   const cam0 = await g(() => window.__game.view.camera.position.toArray());
   await g(() => window.__game.rotate(1));
@@ -375,7 +375,9 @@ check(!(await run.visible('#boot')) && !(await run.cardShown()), 'a direct link:
   await run.shot('4-something-went-wrong');
   await sleep(500);
   check(await g(() => window.__game.crash.shown), 'the net knows the card is up (the clock and the computer guests wait behind it)');
-  // Back to menu
+  // Back to menu (the mist works again: until the menu's own lobby is in, the hotel is still drawn behind it, and a mist
+  // that kept failing would rightly bring the card back 0.8 s later, on a slow machine before the look below)
+  await g(() => { window.__game.fog.update = window.__fogUpdate; });
   await page.click('#btn-error-menu');
   await page.waitForFunction(() => window.__game.phase() === 'menu' && !document.getElementById('menu').hidden, null, { timeout: 60000, polling: 250 });
   check(!(await run.cardShown()) && !(await g(() => window.__game.crash.shown)), 'Back to menu closes the card and opens the main menu');
@@ -535,7 +537,8 @@ console.log('\n7. a room whose pictures do not arrive');
   const tries = { lounge: 0, library: 0 };
   let down = true;
   await page.route('**/rooms/lounge.glb', r => (++tries.lounge <= 2 ? r.abort('internetdisconnected') : r.continue()));
-  await page.route('**/rooms/library.glb', r => { tries.library++; return down ? r.abort('internetdisconnected') : r.continue(); });
+  // (a weak connection: every try takes a moment before it fails)
+  await page.route('**/rooms/library.glb', async r => { tries.library++; if (!down) return r.continue(); await sleep(tries.library > 1 ? 500 : 0); return r.abort('internetdisconnected'); });
   await page.goto(`${baseUrl}?${DIRECT}`, { waitUntil: 'domcontentloaded' });
   await gameReady(page);
   await page.click('#btn-begin');
@@ -549,10 +552,17 @@ console.log('\n7. a room whose pictures do not arrive');
   const plain = await room('library');
   check(plain.floor && plain.of > 2 && plain.shown === plain.of && !plain.real, `the room stands whole in plain form: its floor and all ${plain.of} pieces of furniture`);
   await run.shot('7-plain-room');
+  // (from here on, every frame until its model is in: does the plain room ever lose its floor or furniture?)
+  await g(() => {
+    const v = window.__game.roomViews.get('library'); window.__blinks = window.__seen = 0;
+    const look = () => { if (v.bakedMats?.length) return; window.__seen++; if (!v.floorMesh.visible || v.furniture.some(f => !f.mesh.visible)) window.__blinks++; requestAnimationFrame(look); };
+    look();
+  });
   await page.waitForFunction(() => window.__game.roomViews.get('lounge').bakedMats?.length > 0, null, { timeout: 40000, polling: 200 }).catch(() => {});
   const back = await room('lounge');
   check(back.real && !back.floor && !back.shown && tries.lounge === 3, `it is asked for again, and the real room takes the plain one's place by itself (try ${tries.lounge})`);
-  check(!(await room('library')).real, 'one whose connection stays down stays as it is');
+  const still = await g(() => ({ blinks: window.__blinks, seen: window.__seen }));
+  check(!(await room('library')).real && tries.library >= 2 && still.seen > 5 && !still.blinks, `one whose connection stays down stays as it is, also while it is asked for again (${tries.library} tries, ${still.blinks} of ${still.seen} frames without its floor or furniture)`);
   down = false; const asked = tries.library;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   const soon = await page.waitForFunction(() => window.__game.roomViews.get('library').bakedMats?.length > 0, null, { timeout: 15000, polling: 100 }).then(() => true, () => false);

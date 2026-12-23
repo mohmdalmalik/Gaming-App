@@ -61,8 +61,8 @@ vec3 roomLight(vec3 l, float exposure) {
 uniform vec4 uXrA; uniform vec2 uXrAR; uniform vec4 uXrB; uniform vec2 uXrBR;
 uniform vec4 uWall;
 float wallLine(float d, float px) { return 1.0 - smoothstep(0.004, 0.004 + px, abs(d)); }
-vec3 wallpaper(vec3 base) {
-  vec3 nx = dFdx(vXrW), ny = dFdy(vXrW), n = abs(cross(nx, ny));
+vec3 wallpaper(vec3 base, vec3 nx, vec3 ny) {
+  vec3 n = abs(cross(nx, ny));
   vec2 p = vec2(n.x > n.z ? vXrW.z : vXrW.x, vXrW.y);
   float px = max(length(nx) + length(ny), 0.004) * 0.75, k = 0.0;
   if (uWall.w < 1.5) {
@@ -114,7 +114,8 @@ export function applyXray(material) {
     shader.fragmentShader = FRAG_HEAD + shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG_BODY}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 #ifdef USE_COLOR_ALPHA
-  if (vColor.a < 0.5 && uWall.w > 0.5) diffuseColor.rgb = wallpaper(diffuseColor.rgb);
+  { vec3 nx = dFdx(vXrW), ny = dFdy(vXrW);      // (measured for every pixel, not inside the test: undefined there on some GPUs)
+    if (vColor.a < 0.5 && uWall.w > 0.5) diffuseColor.rgb = wallpaper(diffuseColor.rgb, nx, ny); }
 #endif`)
       .replace(BAKED, 'reflectedLight.indirectDiffuse += roomLight(lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI, lightMapIntensity * RECIPROCAL_PI);');
   };

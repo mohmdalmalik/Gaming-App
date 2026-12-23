@@ -27,7 +27,7 @@ void main() {
   vec2 uv = (vWorld - uArea.xy) / uArea.z;
   float inside = step(0.0, min(uv.x, uv.y)) * step(max(uv.x, uv.y), 1.0);
   float d = mix(${REACH.toFixed(1)}, (1.0 - texture2D(uNear, uv).r) * ${REACH.toFixed(1)}, inside);     // metres to the nearest room
-  float glow = exp(-d / 5.5), plan = smoothstep(${REACH.toFixed(1)}, 3.0, d);
+  float glow = exp(-d / 5.5), plan = 1.0 - smoothstep(3.0, ${REACH.toFixed(1)}, d);
   vec3 col = mix(uFar, uNearBy, glow);
   // the plan: hairlines where rooms would meet, a diamond where four would
   vec2 g = vWorld / uTile + 0.5, px = max(fwidth(g), vec2(1e-5));

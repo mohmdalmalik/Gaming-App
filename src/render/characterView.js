@@ -453,6 +453,7 @@ export function createCharacterView(playerDef, cfg, scene) {
     // A reused view at a new table: the seat it now shows (its colour: ring and marker).
     setDef(def) {
       api.def = def;
+      seen = false;       // (one who is dead there already lies there; they do not fall again)
       ringMat.color.set(def.color);
       marker.material.color.set(def.color);
       if (def.avatar) api.setAvatar(def.avatar);

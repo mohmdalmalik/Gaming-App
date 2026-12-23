@@ -363,18 +363,18 @@ export function createCameraRig(camera, cfg) {
         if (Math.abs(left) < 0.002) { zoomTo(wheel.to, wheel.at); wheel = null; }
         else zoomTo(distance * Math.exp(left * (1 - Math.exp(-dt / (c.wheelTime ?? 0.07)))), wheel.at);
       }
-      if (fling.x || fling.z) {
-        pan.x += fling.x * dt; pan.z += fling.z * dt;
-        const k = Math.exp(-dt / (c.flingTime ?? 0.28));
-        fling.x *= k; fling.z *= k;
-        if (Math.hypot(fling.x, fling.z) < 0.12) stopFling();
-      }
+      if (fling.x || fling.z) { pan.x += fling.x * dt; pan.z += fling.z * dt; }
       distance = Math.min(distance, fitDistance());   // (the hotel can shrink: a new match)
       if (!glide) {
         const px = pan.x, pz = pan.z;
         clampPan();
         // (a glide that meets the edge of the hotel goes on along it, or stops)
         if (dt > 0 && (fling.x || fling.z)) { fling.x += (pan.x - px) / dt; fling.z += (pan.z - pz) / dt; if (Math.hypot(fling.x, fling.z) < 0.3) stopFling(); }
+      }
+      if (fling.x || fling.z) {     // (it slows after the edge has had its say: the other way round, the view came back off the edge)
+        const k = Math.exp(-dt / (c.flingTime ?? 0.28));
+        fling.x *= k; fling.z *= k;
+        if (Math.hypot(fling.x, fling.z) < 0.12) stopFling();
       }
 
       const y = yaw + base, a = ahead(distance);

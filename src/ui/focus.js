@@ -89,6 +89,9 @@ export function watchDialog(doc, spec) {
     entry = { dialog, spec, from: from && from !== doc.body && !dialog.contains(from) ? from : null, lastKey: null };
     open.push(entry);
     focusMain(entry);
+    // (a screen that shows a moment after it opens, the found card, cannot hold the focus yet: until it can, below, the
+    // keys do nothing, rather than press what is under it)
+    if (!dialog.contains(doc.activeElement)) doc.activeElement?.blur?.();
   };
   const leave = () => {
     const gone = entry; entry = null;
@@ -118,6 +121,7 @@ export function watchDialog(doc, spec) {
   if (dialog !== overlay) watch.observe(dialog, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'disabled'] });
   else watch.observe(overlay, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'disabled'] });
   dialog.addEventListener('focusin', e => { if (entry) entry.lastKey = keyOf(e.target); });
+  dialog.addEventListener('animationend', repair);      // (it shows now: its button takes the focus)
   sync();
   return { release() { watch.disconnect(); if (entry) leave(); } };
 }

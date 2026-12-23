@@ -1,18 +1,33 @@
-// How a guest moves (src/player.js, src/smooth.js) and how the view does (src/camera.js), in Node, no browser:
+// How a guest moves (src/player.js, src/smooth.js), what they do when something happens (src/stageCues.js) and where they
+// look (src/manners.js), and how the view moves (src/camera.js), in Node, no browser:
 //   node tests/motion-check.mjs
 // Real walks through many random hotels, stepped at several frame rates and speeds. What must hold however a walk
 // looks: it takes the time it always took (distance / speed), stays on free floor, goes through exactly the rooms
 // that were planned and ends exactly on its spot. And what makes it look like walking: no jump in speed from one frame to
 // the next, no sliding sideways, turns that are quick but never a snap.
 import { register } from 'node:module';
+import fs from 'node:fs';
 import { config } from '../src/config.js';
 import { hotel } from '../src/data/hotel.js';
 import { createHotel, resetHotel, openFrontierDoor, openDoors, roomAt } from '../src/game/hotel.js';
 import { buildAllowed, planRoomMove } from '../src/game/moves.js';
 import { buildGrid } from '../src/game/grid.js';
 import { makeRng } from '../src/game/cards.js';
+import { searchSpotOf } from '../src/game/hotel.js';
+import * as S from '../src/game/state.js';
+import { applyMode } from '../src/data/rules.js';
+import { roster } from '../src/data/characters.js';
+import { createBotTable } from '../src/bots/index.js';
+import { rollProfiles } from '../src/bots/profiles.js';
+import { playOut } from '../src/bots/autoplay.js';
+import { createStageCues } from '../src/stageCues.js';
 import { createPlayer } from '../src/player.js';
 import { damp, dampAngle, wrapAngle } from '../src/smooth.js';
+
+// (the device's Reduce Motion setting, as src/motion.js asks for it when it is first loaded: before the files that use it)
+let calm = false;
+globalThis.window = { matchMedia: () => ({ get matches() { return calm; } }) };
+const { createManners } = await import('../src/manners.js');
 
 let failures = 0;
 const check = (cond, msg) => { console.log((cond ? '  ok   ' : '  FAIL ') + msg); if (!cond) failures++; };
@@ -157,6 +172,62 @@ console.log('\nstanding still');
   m.reset(1, 2); check(m.heading === 0 && m.x === 1 && m.z === 2 && !m.path.length && m.pace === 0, 'reset puts them down facing the front');
 }
 
+// What the figures do when something happens, and where they look. Whole matches of computer guests on the real rules
+// engine, every public event handed on as the game does it: the guest who does something turns to a real point in or beside
+// their own room. And nothing here may depend on a secret: the players are handed over with everything but their place, their
+// name tag and whether they live behind an alarm, so reading a role or a hand would throw.
+console.log('\nwhat the figures do, over whole matches');
+{
+  const open = ['alive', 'id', 'index', 'currentRoom'];
+  const guarded = (o, keys, what) => new Proxy(o, { get(t, k) { if (typeof k === 'string' && !keys.includes(k)) throw new Error(`${what}.${k} was read`); return t[k]; } });
+  const floor = createHotel(hotel, config), kinds = {}, lost = [], plays = new Set();
+  const doers = { open: e => [e.seat], unlock: e => [e.by], barricade: e => [e.by], search: e => [e.seat], switchboard: e => [e.by], infirmary: () => [], trade: e => [e.a, e.b], attack: e => [e.by, e.target] };
+  let looks = 0, errors = [];
+  for (let seed = 1; seed <= 16; seed++) {
+    applyMode('match', 6);
+    const state = S.createState(floor, roster.slice(0, 6), 900 + seed, { mode: 'match' });
+    const rng = makeRng(seed * 7919 + 3), profiles = rollProfiles(6, rng);
+    const table = createBotTable(state, floor, profiles.map((profile, index) => ({ index, profile })), seed);
+    const placeOf = seat => { const [x, z] = floor.rooms.get(state.players[seat].currentRoom).center; return [x + Math.sin(seat), z + Math.cos(seat)]; };
+    const publicState = { get events() { return state.events; }, players: state.players.map(p => guarded(p, open, 'player')) };
+    let turned = [];
+    const cues = createStageCues({ state: publicState, floor, spotOf: id => searchSpotOf(floor.rooms.get(id))?.center ?? null, placeOf,
+      attend: (seat, x, z, secs) => turned.push({ seat, x, z, secs }), play: (seat, name) => plays.add(name), shake: () => {} });
+    cues.update(true);
+    // Manners, at the same table: where they stand, who has died, the public meeting.
+    const manners = createManners(), movers = state.players.map((p, i) => createPlayer(config, placeOf(i)));
+    const figures = movers.map(() => ({ look(yaw, dip = 0) { looks++; if (yaw != null && !(Number.isFinite(yaw) && Number.isFinite(dip))) errors.push(`looked at ${yaw}, ${dip}`); } }));
+    // (as an event is announced: what it makes the figures do)
+    const push = state.events.push;
+    state.events.push = function (...more) {
+      const n = push.apply(this, more);
+      try { turned = []; cues.update(true); } catch (err) { errors.push(err.message); }
+      for (const e of more) {
+        if (!doers[e.type]) continue;
+        kinds[e.type] = (kinds[e.type] || 0) + 1;
+        for (const seat of doers[e.type](e)) {
+          const at = turned.find(t => t.seat === seat), [cx, cz] = floor.rooms.get(state.players[seat].currentRoom).center;
+          if (!at || !(Math.hypot(at.x - cx, at.z - cz) < 9) || !(at.secs > 0)) lost.push(`${e.type}: seat ${seat} ${at ? `turned to (${at.x}, ${at.z})` : 'did not turn'}`);
+          else manners.attend(seat, at.x, at.z, at.secs);
+        }
+      }
+      return n;
+    };
+    playOut(state, floor, table, { onTurn: () => {
+      try {
+        state.players.forEach((p, i) => { const [x, z] = placeOf(i); movers[i].x = x; movers[i].z = z; });
+        for (let k = 0; k < 4; k++) { manners.update(0.4, { players: publicState.players, escaped: state.escaped, movers, figures, yaw: 0.8, meeting: k % 2 ? [state.activeIndex, (state.activeIndex + 1) % 6] : null }); movers.forEach(m => m.settle(0.05)); }
+        if (movers.some(m => !Number.isFinite(m.heading))) errors.push('a guest has no heading');
+      } catch (err) { errors.push(err.message); }
+    } });
+  }
+  check(Object.keys(doers).every(k => kinds[k] > 0), `every kind of event that moves a figure happened (${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')})`);
+  check(!lost.length, `each time the guest turns to what they do, a point in or beside their room${lost.length ? `: ${lost.length} did not, e.g. ${[...new Set(lost)].slice(0, 3).join(' | ')}` : ''}`);
+  const known = fs.readFileSync(new URL('../src/render/characterView.js', import.meta.url), 'utf8').match(/const GESTURES = \{([\s\S]*?)\n\};/)?.[1] || '';
+  check(plays.size >= 6 && [...plays].every(n => new RegExp(`^  ${n}: \\{ secs:`, 'm').test(known)), `every gesture asked for exists (${[...plays].join(', ')})`);
+  check(!errors.length && looks > 1000, `nothing but places, name tags and who is alive was read, and every look is a real direction (${looks} looks)${errors.length ? `: ${[...new Set(errors)].slice(0, 3).join(' | ')}` : ''}`);
+}
+
 // The camera, stepped at 60 frames a second. (The fast suites run without three.js, so the two small things the camera
 // takes from it, a vector and an angle conversion, are stood in for here.)
 console.log('\nthe camera');
@@ -166,9 +237,6 @@ console.log('\nthe camera');
     export const MathUtils = { degToRad: d => d * Math.PI / 180, radToDeg: r => r * 180 / Math.PI, clamp: (v, a, b) => Math.max(a, Math.min(b, v)) };`;
   const data = js => `data:text/javascript,${encodeURIComponent(js)}`;
   register(data(`export const resolve = (s, c, next) => (s === 'three' ? { url: ${JSON.stringify(data(three))}, shortCircuit: true } : next(s, c));`));
-  // (the device's Reduce Motion setting, as src/motion.js asks for it)
-  let calm = false;
-  globalThis.window = { matchMedia: () => ({ get matches() { return calm; } }) };
   const { createCameraRig } = await import('../src/camera.js');
   const { Vector3 } = await import(data(three));
   const Q = Math.PI / 2, c = config.camera, base = c.yawOffsetDeg * Math.PI / 180;
@@ -214,6 +282,9 @@ console.log('\nthe camera');
     check(p.centre[0] === put, 'a drag that comes to rest before the finger lifts stays exactly where it was put');
     const e = make(); for (let k = 0; k < 6; k++) { swipe(e, 90); run(e, 1.5); }
     const [ax] = e.aim; check(ax <= 12 + c.panMargin + 1e-6, `however hard it is swiped, the middle of the screen stays by the hotel (${ax.toFixed(1)} m; its edge is at 12 m)`);
+    // (at the hardest swipe a finger can give, also on a device that drops to 30 frames a second)
+    let slid = 0; for (const hz of [60, 30]) for (const v of [15, 34, 90]) { const h = make(); let top = swipe(h, v); for (let k = 0; k < 2 * hz; k++) { h.update(1 / hz); slid = Math.max(slid, top - h.centre[0]); top = Math.max(top, h.centre[0]); } }
+    check(slid < 0.001, `it stops at the hotel's edge and does not come back off it (${(slid * 100).toFixed(1)} cm)`);
     calm = true; const s = make(); const down = swipe(s, 12); run(s, 1); calm = false;
     check(s.centre[0] === down, 'with Reduce Motion nothing glides on');
   }

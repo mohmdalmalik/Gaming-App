@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { fogCells } from '../game/hotel.js';
 import { rules } from '../data/rules.js';
+import { reducedMotion } from '../motion.js';
 import { actionsWord } from '../ui/actionsWord.js';
 
 const MAX_CELLS = 64;
@@ -76,6 +77,7 @@ uniform vec3 uDeep;
 uniform vec3 uEdge;
 uniform float uDim;
 uniform float uReady;                            // 1: your turn (the frames shine), 0: another guest's (they rest)
+uniform float uGlint;                            // 0 with Reduce Motion: no glint runs round them
 uniform vec3 uLayerAlpha;
 varying vec2 vUv;
 varying vec2 vWorld;
@@ -111,7 +113,7 @@ void main() {
     float bloom = exp(-abs(box) * 5.0) * 0.3;
     float turn = atan(c.y, c.x) / 6.2831853 + 0.5;
     float g = abs(fract(turn - uTime * 0.09) - 0.5) * 2.0;                          // 1 where the glint is
-    float glint = smoothstep(0.9, 1.0, g) * uReady;
+    float glint = smoothstep(0.9, 1.0, g) * uReady * uGlint;
     float pulse = mix(0.34, 0.78 + 0.22 * sin(uTime * 2.4), uReady);
     float k = clamp(max(line, max(hair * 0.55, bloom)) * pulse + line * glint * 0.6, 0.0, 1.0) * vFog.y;
     col = mix(col, uEdge * (1.0 + 0.5 * glint), clamp(k * 1.15, 0.0, 1.0));
@@ -140,7 +142,7 @@ export function createFog(scene, camera, cfg) {
       uDeep: { value: new THREE.Color(F.deep) },
       uEdge: { value: new THREE.Color(F.edge) },
       uDim: { value: F.dim },
-      uReady: { value: 1 },
+      uReady: { value: 1 }, uGlint: { value: 1 },
       uLayerAlpha: { value: new THREE.Vector3(...[0, 1, 2].map(i => F.layers[i]?.alpha ?? 0)) },
     },
     transparent: true, depthWrite: false, toneMapped: false,
@@ -169,6 +171,7 @@ export function createFog(scene, camera, cfg) {
     // turn and they can act now.
     update(floor, player, { time = 0, dt = 0, held = null, ready = true } = {}) {
       const r = mat.uniforms.uReady;
+      mat.uniforms.uGlint.value = reducedMotion() ? 0 : 1;
       r.value = instant ? +ready : r.value + Math.sign(+ready - r.value) * Math.min(Math.abs(+ready - r.value), dt / 0.5);
       if (floor.version !== version) { version = floor.version; cells = fogCells(floor); }
       here = player?.alive ? player.currentRoom : null;

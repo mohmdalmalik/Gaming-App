@@ -4,7 +4,7 @@
 
 The owner asked for a review of everything from end to end, made better without changing the rules: above all the
 graphics, the feel of play, the movements and the camera.
-- **Done, movement:** guests round their corners, ease in and out of a walk (which still takes exactly as long), turn to
+- **Done, movement:** guests round their corners, ease in and out of a walk (which still takes as long), turn to
   the door they open and the drawer they search, face whoever they meet and glance at whoever walks past; a strike, a
   flinch, a fall.
 - **Done, camera:** the floor stays under the finger, a pinch zooms on the point between the fingers, a swipe glides on, two

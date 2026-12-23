@@ -194,7 +194,7 @@ if (only.includes('fit')) {
       await fit(page, 'coop-letters', tag);
       await page.fill('#coop-code', '');
       // the switchboard waking up (Render's free plan sleeps): the button after 1 s, the line after 4 s
-      await hooks(page, h => h.delay(5200));
+      await hooks(page, h => h.delay(9000));      // (long enough to measure the screen while it waits, on a busy machine too)
       await tap(page, '#btn-coop-start');
       await page.waitForTimeout(ONLINE.timing.wakeSlowMs + 300);
       check(await text(page, '#btn-coop-start .mb-main') === T.coop.opening && await text(page, '#coop-status') === T.coop.waking, `${tag} a slow server: "${T.coop.opening}" on the button, then "${T.coop.waking.slice(0, 40)}…"`);

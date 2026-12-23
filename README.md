@@ -344,12 +344,15 @@ will reach the real server once it has an address, for the owner's own two-devic
   clock waits behind either card.
 - **Reduce Motion** (the iPad's own Settings > Accessibility > Motion) quiets the decorative motion: the two
   flickering corridors hold steady, the cards dealt into the hand and the menu pages stop moving, and the lobby
-  behind the menu stays still (Settings > Menu background then shows Animated dimmed, with the reason). Nothing
-  it shows is left out.
+  behind the menu stays still (Settings > Menu background then shows Animated dimmed, with the reason). A swipe does
+  not glide on, a match opens with the view already in place, a blow does not shake it, a new room's lamps are
+  simply on, and the panel's pips and bars change without a flash. Nothing it shows is left out.
 
-Controls (camera): pinch / wheel to zoom — out as far as it takes to see every revealed room at once
-(the limit grows with the hotel; zoomed far out each room with guests carries one name tag) — and drag (one finger,
-two, or the mouse) to pan anywhere over the revealed hotel. The view stays where you leave it; it comes
+Controls (camera): pinch / wheel to zoom, on the point between the fingers or under the pointer — out as far as it
+takes to see every revealed room at once (the limit grows with the hotel; zoomed far out each room with guests carries
+one name tag) — and drag (one finger, two, or the mouse) to pan anywhere over the revealed hotel; a swipe glides on a
+little and stops at a touch; two fingers turned like a dial turn the hotel with them, and it settles on the nearest
+corner. The view stays where you leave it; it comes
 back to the active guest when their turn starts, when they move or open a door, when a meeting starts,
 or with the ⌖ **centre on me** button beside ↺ ↻ (rotate 90° a step; the view stays corner-on). The map
 button (bottom-right) opens the 2D map.
@@ -494,6 +497,9 @@ src/
   version.js          the version label and date shown in Settings and in the in-match Menu (set at each publish)
   config.js           display / camera / feel tuning
   settings.js         the player's own settings (bot speed, view, graphics, menu background, music, sound, quick chat, tips, clearer possessed eyes), kept on the device
+  smooth.js           smooth following (a critically damped spring, for values and for angles): the camera's own moves, the guests' turning
+  manners.js          where a guest standing still turns to and what they glance at (the door they open, whoever they meet, whoever walks past): pictures only, the same for every guest whoever they secretly are
+  stageCues.js        what the figures do when something happens (reach for a door, bend to a drawer, nod over a trade, strike, flinch), from the public events, as the sounds are
   motion.js           the device's Reduce Motion setting (prefers-reduced-motion), read live: it holds the two flickering corridors' light steady, the menu lobby Still and, in styles.css, the decorative CSS motion quiet
   record.js           your record (played / won / lost, by side, escapes, practice escapes), kept on the device; counted by main.js at the end screen
   honours.js          your achievements ("Hotel Honours": progress and what was earned), kept on the device (key hotelEscape.honours.v1); checked by main.js on the end screen only, once per game
@@ -620,8 +626,9 @@ src/
                       searchMarks.js the brass tick on the furniture of a searched room;
                       fog.js the fogged rooms beyond closed doors (+ "Explore · 1 action" tags);
                       lampHalos.js the soft glow round every lamp, sconce and lantern of the rooms on the board (one draw call), placed from src/data/roomLamps.js;
-                      pathPreview.js the dotted path, outline + cost tag of a move to confirm;
-                      characterView.js one guest's figure behind one surface (an avatar, a glTF guest or the box stand-in): walking, dying, the possessed look;
+                      ground.js the dark floor the hotel stands on: a warm spill round the walls, a soft shadow where they meet it, and the hotel's plan in hairlines of brass (one draw call);
+                      pathPreview.js the dotted path (the very line that will be walked), outline + cost tag of a move to confirm;
+                      characterView.js one guest's figure behind one surface (an avatar, a glTF guest or the box stand-in): walking, gestures, a turn of the head, dying, the possessed look;
                       possessedLook.js the possessed player's own red eyes (shared with the portrait tool);
                       avatarParts.js a guest made of pieces: the manifest, each piece's GLB parsed once and
                       shared, the worn pieces merged once (shadow patches, glasses) into one skinned mesh +
@@ -630,8 +637,10 @@ src/
                       the possessed eyes); avatarGlasses.js glasses fitted to any face; avatarPortrait.js
                       the interface portraits drawn from an avatar with the game's own renderer (one model
                       per set of pieces, framed per face and hairstyle; the stock picture until ready)
-  camera.js input.js player.js discovery.js   camera rig (zoom to fit the hotel, free pan, centre on
-                                               me), gestures, movement, room→walk glue
+  camera.js input.js player.js discovery.js   camera rig (zoom to fit the hotel, free pan, a swipe that glides, a
+                                               pinch on the point between the fingers, two fingers turned like a
+                                               dial, centre on me), gestures, movement (rounded corners, an eased
+                                               start and stop, the time a walk takes unchanged), room→walk glue
   hud.js  map.js  overlays.js   HUD + action bar (room job, Trade, End turn), 2D map, overlays
   ui/
     focus.js                          keyboard focus for the screens over the game (private screens, discard, meeting, questions, notice, end, problem card, card view, map): focus on the main button, Tab stays inside, role=dialog + aria-modal + a name, Escape never skips a private screen, focus goes back; reusable (watchDialog)
@@ -792,6 +801,7 @@ node tests/audio-check.mjs        # music and sound: unlock on the first tap, ev
 node tests/audio-buttons-check.mjs # which sound every button makes (pure, no browser): a new button must be listed with its sound, so it cannot slip onto the wrong one; and every cue has its file (~1 s)
 node tests/audio-load-check.mjs    # how the sound files download, with the network and the clock faked: a failed download is tried again after 3 s, then 10 s (never in a loop), a 404 once, the night music's download starts with the lift, the end fanfares from round 3, nothing before the first tap (~3 s)
 node tests/flicker-check.mjs       # the two corridors' flicker measured (at most 3 flashes a second of the whole room; steady, not moving at all, under Reduce Motion) (~5 s)
+node tests/motion-check.mjs       # how a guest and the camera move (no browser, ~10 s): real walks through random hotels at several speeds and frame rates (the time a walk takes, the rooms it goes through, free floor, no jump in speed); quarter turns, two fingers as a dial, a swipe's glide, a pinch on a point, the opening of a match, Reduce Motion
 node tests/browser-build-fixes.mjs # the round 1 fixes in a real browser: End turn's question and the two-step card pick, the sounds, a one-card find and the map legend at the four iPad sizes, Reduce Motion [--only a,b,c,d]
 node tests/trade-reveal-check.mjs # the trade scene: real trades for all seven outcomes (conversion with two new souls of your own, then your role; Lantern block; swap; you possess them; a soul spent on a guest already possessed; two souls crossed): soul faces, hands after, red eyes on known allies
 # (the browser tests' launchers seed a saved profile 'tester' before each page, so the menu opens on the

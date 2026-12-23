@@ -44,6 +44,9 @@ export const profileOn = (profile) => {
 
 // `args`: more Chromium switches (tests/coop-menu-check.mjs maps a made-up host name to 127.0.0.1 with one, so the page
 // runs as it does on the live site, where the host is not localhost).
+// Not the game's: headless Chromium's software graphics remark on their own speed whenever a picture is read back (the
+// portraits, which are read without waiting, and a test's own screenshots). Seen since Chromium 159, with v0.17 too.
+export const browserNote = /GL Driver Message \(OpenGL, Performance, .*GPU stall due to ReadPixels/;
 export async function launch({ width = 1180, height = 820, touch = true, tips = false, profile = true, reducedMotion = null, autoEnd = false, args = [] } = {}) {
   const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox', ...args] });
   // (`reducedMotion: 'reduce'`: the device's Reduce Motion setting is on, prefers-reduced-motion: src/motion.js)
@@ -53,7 +56,7 @@ export async function launch({ width = 1180, height = 820, touch = true, tips = 
   if (profile) await context.addInitScript(profileOn, profile === true ? TEST_PROFILE : { ...TEST_PROFILE, ...profile });
   const page = await context.newPage();
   const messages = [];
-  page.on('console', m => { if (['error', 'warning'].includes(m.type())) messages.push(`${m.type()}: ${m.text()}`); });
+  page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !browserNote.test(m.text())) messages.push(`${m.type()}: ${m.text()}`); });
   page.on('pageerror', e => messages.push(`pageerror: ${e.message}`));
   page.on('requestfailed', r => messages.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
   await page.route(`${CDN}**`, route => {

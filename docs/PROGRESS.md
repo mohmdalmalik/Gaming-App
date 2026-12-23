@@ -1,5 +1,27 @@
 # PROGRESS
 
+## Graphics round 3 and how the game moves (2026-12-23, v0.18)
+
+The owner asked for a review of everything from end to end, made better without changing the rules: above all the
+graphics, the feel of play, the movements and the camera.
+- **Done, movement:** guests round their corners, ease in and out of a walk (which still takes exactly as long), turn to
+  the door they open and the drawer they search, face whoever they meet and glance at whoever walks past; a strike, a
+  flinch, a fall.
+- **Done, camera:** the floor stays under the finger, a pinch zooms on the point between the fingers, a swipe glides on, two
+  fingers turned like a dial turn the hotel; every move of the view starts and stops softly; a match opens with the view
+  coming in.
+- **Done, graphics:** calmer lamp light and brighter lit rooms, a new room's lamps come on as it rises, wall panels in their
+  own colour in seven rooms, the lobby's wood lifted, a dark floor with the hotel's plan in brass under everything, mist that
+  curls with stepped brass frames, a path that shows on every floor; small reactions in the panel (an action spent, health
+  lost). Dark rooms keep their numbers, and the guests' models and outfits are untouched, as the owner asked.
+- **Put right:** a room whose download fails stands whole in plain form and is replaced by itself (it stayed half empty
+  until a reload).
+- **Tests:** TESTS_PLACEHOLDER
+- **Next:** the owner plays it on the iPad and says what they want more or less of; the numbers to turn are named at the end
+  of the DECISIONS section. Still open from before: how Co-op opens (`ONLINE.server.open`), the button's name, the phone
+  layout, the owner's account steps.
+- No rule or rule number changed. Details: docs/DECISIONS.md 'Graphics round 3 and how the game moves'.
+
 ## The Co-op server is online (2026-11-22, v0.15)
 
 The owner asked for the simplest way to play online with friends: a website for now (no App Store), and the Co-op

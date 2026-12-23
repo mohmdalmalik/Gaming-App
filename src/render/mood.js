@@ -8,7 +8,7 @@
 // not in, so the eye goes to the one they are in (zoomed out to look over the hotel, all the same).
 import * as THREE from 'three';
 import { easeOutCubic } from './materials.js';
-import { flickerLevel, bakedScale, lightsOn, LIGHTS_ON } from './flicker.js';
+import { bulbLevel, bakedScale, lightsOn, LIGHTS_ON } from './flicker.js';
 import { reducedMotion } from '../motion.js';
 
 export function createMood(roomViews, hemi, cfg, scene) {
@@ -41,7 +41,7 @@ export function createMood(roomViews, hemi, cfg, scene) {
       for (const view of roomViews.values()) {
         if (!view.group.visible) continue;
         const reveal = easeOutCubic(view.revealT);
-        let fl = view.room.mood.flicker ? flickerLevel(time, view.room.mood.flicker, view.seed, calm) : 1;
+        let fl = bulbLevel(time, view.lit, view.room.mood.flicker, view.seed, calm);
         let level = bakedScale(fl);
         if (view.lit !== Infinity) {
           const on = lightsOn(view.lit, calm);

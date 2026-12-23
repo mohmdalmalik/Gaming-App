@@ -3,11 +3,12 @@
 // Photosensitive viewers: the light of a whole room must not flash more than 3 times in any second (a
 // flash: a pair of opposite changes of 10 % or more of the light), and with Reduce Motion on it must not
 // move at all. This runs the game's own function (src/render/flicker.js) with the corridors' own settings
-// (src/data/hotel.js) for 60 different bulbs over ten minutes each, and counts. The browser side (that the
+// (src/data/hotel.js) for 60 different bulbs over ten minutes each, and counts. The same for the lamps of a room just
+// discovered, which come on with a catch or two (lightsOn), also in the corridors that flicker. The browser side (that the
 // real page reads the setting and holds the real lights steady) is checked by section d of
 // tests/browser-build-fixes.mjs, with Playwright's reducedMotion: 'reduce'.
 import { hotel } from '../src/data/hotel.js';
-import { flickerLevel, bakedScale } from '../src/render/flicker.js';
+import { flickerLevel, bulbLevel, bakedScale, lightsOn, LIGHTS_ON } from '../src/render/flicker.js';
 
 let failures = 0;
 const check = (cond, msg) => { console.log((cond ? '  ok   ' : '  FAIL ') + msg); if (!cond) failures++; };
@@ -22,7 +23,8 @@ console.log(`  (their flicker: ${JSON.stringify(F)})`);
 // The most "flashes" any second of the whole room's light has: the light is sampled 120 times a second;
 // a SWING is a move from one extreme to the opposite one of at least `min` of the full light (1.0); a flash
 // is two swings, so 3 flashes a second = 6 swings in any 1-second window.
-function measure(cfg, calm, { seeds = 60, seconds = 600, hz = 120, min = 0.10 } = {}) {
+// (`light(t, seed)`: another light to measure in place of the flicker)
+function measure(cfg, calm, { seeds = 60, seconds = 600, hz = 120, min = 0.10, light = null } = {}) {
   let worstSwings = 0, biggestStep = 0, lowest = 1, highest = 0, movement = 0;
   for (let k = 0; k < seeds; k++) {
     const seed = k * 7.31;              // (a room view's own seed: src/render/roomView.js)
@@ -30,7 +32,7 @@ function measure(cfg, calm, { seeds = 60, seconds = 600, hz = 120, min = 0.10 } 
     let pivot = null, cur = 0, dir = 0, prev = null;     // (a zigzag filter: the last extreme, and the way the light is going)
     for (let i = 0; i < seconds * hz; i++) {
       const t = i / hz;
-      const L = bakedScale(flickerLevel(t, cfg, seed, calm));    // the share of the room's light the walls get
+      const L = light ? light(t, seed) : bakedScale(flickerLevel(t, cfg, seed, calm));    // the share of the room's light the walls get
       lowest = Math.min(lowest, L); highest = Math.max(highest, L);
       if (prev != null) { biggestStep = Math.max(biggestStep, Math.abs(L - prev)); movement += Math.abs(L - prev); }
       prev = L;
@@ -62,12 +64,24 @@ const old = measure({ min: 0.3, max: 1.0, speed: 10 }, false);
 console.log(`  (control, the setting before this fix: worst second ${old.worstSwings} swings = ${old.flashes} flashes)`);
 check(old.flashes > 3, 'control: the old setting (10 a second, down to 0.3) does show more than 3 flashes in a second, so this check can fail');
 
+console.log('\nthe lamps of a room just discovered come on');
+const on = measure(null, false, { seeds: 1, seconds: 3, light: t => lightsOn(t) });
+check(on.flashes <= 2 && on.lowest > 0 && on.highest === 1, `a catch or two, then full: ${on.worstSwings} swings, ${on.flashes} flashes`);
+// ...in a corridor that flickers as well: what the walls get is the two multiplied (src/render/mood.js), from any moment of the flicker
+const both = measure(null, false, { seeds: 4000, seconds: 3, light: (t, seed) => bakedScale(bulbLevel(t + seed * 1.7, t, F, seed)) * lightsOn(t) });
+check(both.flashes <= 3, `a corridor that flickers, as its lamps come on: still no second with more than 3 flashes (the worst of 4000: ${both.flashes})`);
+check(lightsOn(LIGHTS_ON) === 1 && lightsOn(99) === 1, `full from ${LIGHTS_ON} s on, and for good`);
+const soft = [...Array(140).keys()].map(i => lightsOn(i / 120, true));
+check(soft.every((v, i) => !i || v >= soft[i - 1]), 'with Reduce Motion they only brighten, no catch at all');
+
 console.log('\nReduce Motion');
 const calm = measure(F, true, { seeds: 10, seconds: 120 });
 check(calm.movement === 0 && calm.lowest === calm.highest, `the light never moves at all (${calm.movement} of movement over 20 minutes)`);
 const mid = (F.min + F.max) / 2;
 check([0, 0.017, 1, 3.3, 99.9, 12345.6].every(t => flickerLevel(t, F, 7.31, true) === mid), `it is held at the middle of its range (${mid}), whatever the time`);
 check(flickerLevel(1, F, 0, true) === flickerLevel(1, F, 99, true), 'the same for every bulb');
+
+check(bulbLevel(5, 0.3, F, 7.31) === mid && bulbLevel(5, LIGHTS_ON, F, 7.31) === flickerLevel(5, F, 7.31) && bulbLevel(5, 0.3, undefined, 7.31) === 1, 'the flicker begins once the lamps are on; a room without one has a steady bulb');
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL FLICKER CHECKS PASSED');
 process.exit(failures ? 1 : 0);

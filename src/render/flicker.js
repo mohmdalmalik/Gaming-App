@@ -18,6 +18,10 @@ export function flickerLevel(time, f, seed, calm = false) {
   return f.min + (f.max - f.min) * (0.65 * noise + 0.35 * slow);
 }
 
+// A room's bulb now: a corridor's flicker, else full. It holds steady while the room's lamps are still coming on (`lit`:
+// seconds since they began to, below): their catches and the flicker together could be a flash too many.
+export const bulbLevel = (time, lit, f, seed, calm = false) => (f ? flickerLevel(time, f, seed, calm || lit < LIGHTS_ON) : 1);
+
 // A baked room's light is in its light map: the whole map is dimmed by the bulb, but never below this
 // share of its light (0.45), so a flickering room still shows its shapes. 1 at level 1.
 export const bakedScale = level => 0.45 + 0.55 * level;

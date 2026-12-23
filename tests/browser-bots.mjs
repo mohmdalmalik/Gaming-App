@@ -575,9 +575,8 @@ for (let m = 0; m < MATCHES; m++) {
 
 // ------------------------------------------------------------------------------------------------
 await dressed().catch(() => {});
-// (A download cut off because the test itself moved to another page is not the game's fault, nor is the browser grumbling
-// about the pictures --screens reads back.)
-const bad = messages.filter(m => !/favicon/.test(m) && !/net::ERR_ABORTED/.test(m) && !(shots && /GPU stall due to ReadPixels/.test(m)));
+// (A download cut off because the test itself moved to another page is not the game's fault.)
+const bad = messages.filter(m => !/favicon/.test(m) && !/net::ERR_ABORTED/.test(m));
 check(!bad.length, `no console errors or warnings${bad.length ? `:\n    ${bad.slice(0, 12).join('\n    ')}` : ''}`);
 await browser.close();
 console.log(failures.length ? `\n${failures.length} BOTS BROWSER CHECK(S) FAILED` : '\nALL BOTS BROWSER CHECKS PASSED');

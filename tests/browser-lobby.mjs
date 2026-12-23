@@ -9,7 +9,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tipsOff, autoEndOff, profileOn, TEST_PROFILE } from './smoke-lib.mjs';
+import { tipsOff, autoEndOff, profileOn, TEST_PROFILE, browserNote } from './smoke-lib.mjs';
 
 const args = process.argv.slice(2);
 const baseUrl = args.includes('--url') ? args[args.indexOf('--url') + 1] : 'http://127.0.0.1:8123/';
@@ -31,7 +31,7 @@ await lobbyContext.addInitScript(autoEndOff);     // (the turn does not pass by 
 await lobbyContext.addInitScript(profileOn, TEST_PROFILE);   // (a saved profile: you play as 'tester')
 const page = await lobbyContext.newPage();
 const consoleMessages = [];
-page.on('console', m => { if (['error', 'warning'].includes(m.type())) consoleMessages.push(`${m.type()}: ${m.text()}`); });
+page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !browserNote.test(m.text())) consoleMessages.push(`${m.type()}: ${m.text()}`); });
 page.on('pageerror', e => consoleMessages.push(`pageerror: ${e.message}`));
 page.on('requestfailed', r => consoleMessages.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
 // The sounds still downloading: the game music starts loading just after Begin, and leaving the page
@@ -546,8 +546,7 @@ console.log('\n7b. locked rooms look locked');
 console.log('\n8. console');
 await dressed();
 // (a download cut off because the test itself moved on, a sound or the music still on its way, is not the game's fault: the other suites skip it too)
-// (with --screens the browser itself grumbles about the pictures being read back: also not the game's)
-const noisy = consoleMessages.filter(x => !/favicon/i.test(x) && !/^requestfailed: .*net::ERR_ABORTED/.test(x) && !(shots && /GPU stall due to ReadPixels/.test(x)));
+const noisy = consoleMessages.filter(x => !/favicon/i.test(x) && !/^requestfailed: .*net::ERR_ABORTED/.test(x));
 check(noisy.length === 0, noisy.length ? `console noise:\n    ${noisy.slice(0, 6).join('\n    ')}` : 'no console errors or failed requests (clean)');
 await browser.close();
 console.log(failures.length ? `\n${failures.length} FAILED` : '\nALL LOBBY BROWSER CHECKS PASSED');

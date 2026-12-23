@@ -198,6 +198,8 @@ if (only.includes('a')) {
 if (only.includes('b')) {
   console.log('\nb. sounds');
   const { browser, page, messages } = await launch({ width: 1180, height: 820 });
+  // (quick chat off: a computer guest who says something makes a soft click of its own, now and then in the middle of a check)
+  await page.addInitScript(() => { const k = 'hotelEscape.settings.v1', s = JSON.parse(localStorage.getItem(k) || '{}'); s.chat = 'off'; localStorage.setItem(k, JSON.stringify(s)); });
   try {
     await intoMatch(page);
     const ev = (fn, a) => page.evaluate(fn, a);
@@ -398,8 +400,9 @@ if (only.includes('e')) {
     try {
       await intoPractice(page);
       const words = await page.evaluate(async () => {
-        const g = window.__game, p = g.state.players[g.humanSeat()];
+        // (the file first: a frame drawn between taking the player and changing the hand would leave the screens with the old hand)
         const { cardDesc, bigCard } = await import('/src/ui/cards.js');
+        const g = window.__game, p = g.state.players[g.humanSeat()];
         const out = { fn: { none: cardDesc('revolver'), one: cardDesc('revolver', { type: 'revolver', shots: 1 }), two: cardDesc('revolver', { type: 'revolver', shots: 2 }), knife: cardDesc('knife', { type: 'knife' }) } };
         out.big = bigCard(document, { id: 'b1', type: 'revolver', shots: 1 }).querySelector('.bc-desc').textContent;
         p.hand = [{ id: 'r1', type: 'revolver', shots: 1 }, { id: 'r2', type: 'revolver', shots: 2 }, { id: 'tK', type: 'knife' }];

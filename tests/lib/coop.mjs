@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { tipsOff, autoEndOff, profileOn, TEST_PROFILE, GUARD_WAIT } from '../smoke-lib.mjs';
+import { tipsOff, autoEndOff, profileOn, TEST_PROFILE, GUARD_WAIT, browserNote } from '../smoke-lib.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 export const ROOT = path.join(here, '..', '..');
@@ -162,7 +162,7 @@ export async function person({ name, width = 1024, height = 694, profile = true,
   });
   const page = await context.newPage();
   const messages = [];
-  page.on('console', m => { if (['error', 'warning'].includes(m.type())) messages.push(`${m.type()}: ${m.text()}`); });
+  page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !browserNote.test(m.text())) messages.push(`${m.type()}: ${m.text()}`); });
   page.on('pageerror', e => messages.push(`pageerror: ${e.message}`));
   page.on('requestfailed', r => messages.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
   return { name, browser, context, page, messages, size: [width, height], close: () => browser.close().catch(() => {}) };

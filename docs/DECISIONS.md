@@ -3363,7 +3363,8 @@ the hotel floated in a flat dark void. All of it is pictures and input: `src/gam
   (`wood` in its dressing), so the first room no longer looks unlit beside the others.
 - **The ground** (`src/render/ground.js`, one draw call): a dark floor with the hotel's 8 m plan in hairlines of brass, a warm
   spill round the walls and a soft shadow where they meet it, from a 96 x 96 distance picture redrawn only when a room is
-  added or rising.
+  added or rising. It is drawn last of the solid things and behind them all, as a sky is, so nothing is spent on it where
+  rooms cover it.
 - **The mist** curls and has frayed edges; a room you can explore has a brass frame with stepped corners, like the card
   backs. The frame shines on your own turn and rests, faint, on everyone else's.
 - **The path** of a chosen move is drawn along the very line that will be walked (`layTrack`), its beads drifting that
@@ -3385,7 +3386,15 @@ the hotel floated in a flat dark void. All of it is pictures and input: `src/gam
 - The test browser (Chromium 159 in the cloud container) now prints a performance remark whenever a picture is read back,
   with v0.17 too: `tests/smoke-lib.mjs` `browserNote` skips that one line.
 
-**What it costs**: PERF_PLACEHOLDER
+**What it costs**, measured on the same scenes against v0.17: one draw call and one shader more, the same triangles (the
+start of a match 54 calls and 75,708 triangles; nine rooms seen whole 184 and 196,768) and the same work for the game's own
+code (0.05 to 0.07 ms a frame). Each pixel takes a little more colour work (the room light, the wall patterns, a third noise
+look-up in the mist, the ground where it shows). With this machine's processor doing the drawing that is about 30 ms a frame
+more (start 92 to 121 ms, nine rooms close up 167 to 197, seen whole 76 to 102); a graphics chip works out pixels by the
+hundred at once, and by estimate it is a few hundredths of a frame's time on an iPad, which only the iPad itself can confirm.
+(Drawing the ground last instead of first saved 4 to 6 ms of it wherever rooms fill the view: the same picture to the last
+pixel in twelve views, a rising room included.) If a device ever struggles, Settings > Graphics "Battery saver" draws less
+than half the pixels.
 
 **Not provable in this container:** the feel under a real finger and the frame rate on a real iPad (this machine draws in
 software). The settings to turn, if the owner wants more or less of something, are all in `src/config.js` (`camera`,

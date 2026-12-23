@@ -3,9 +3,10 @@
 // floor still to be found: hairlines on the 8 m grid the rooms are laid on, with a small brass diamond where they cross.
 // All of it fades out a little way from the hotel, and grows with it as rooms are revealed.
 //
-// One big square and one small shader, drawn first and under everything: one draw call. How far each point is from the
-// nearest room is kept in a small texture, worked out only when the hotel grows (and for the half second a new room takes to
-// come up). Nothing here is read by a rule.
+// One big square and one small shader: one draw call. It lies behind everything (its depth is the furthest there is) and is
+// drawn last of the solid things, so only what shows of it is worked out, not what the rooms cover. How far each point is
+// from the nearest room is kept in a small texture, worked out only when the hotel grows (and for the half second a new room
+// takes to come up). Nothing here is read by a rule.
 import * as THREE from 'three';
 
 const N = 96;                 // the distance texture's size (it covers the hotel and REACH metres round it)
@@ -13,7 +14,12 @@ const REACH = 22;             // how far the plan shows (m)
 
 const VERT = `
 varying vec2 vWorld;
-void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+  gl_Position.z = gl_Position.w * 0.99999;      // behind everything, as a sky is drawn
+}`;
 const FRAG = `
 uniform sampler2D uNear;
 uniform vec4 uArea;        // the texture's place on the ground: min x, min z, size
@@ -64,7 +70,7 @@ export function createGround(scene, cfg) {
   mesh.name = 'ground';
   mesh.position.y = -0.06;
   mesh.scale.set(600, 1, 600);
-  mesh.renderOrder = -10;
+  mesh.renderOrder = 10;
   mesh.frustumCulled = false;
   scene.add(mesh);
 

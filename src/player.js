@@ -3,8 +3,9 @@
 // rendering (the walk animation lives in the character view, src/render/characterView.js).
 //
 // A walk takes the time it always took: distance / speed (config.player.speed x speedScale), within 0.2 s (the most for a
-// guest who must first turn right round). The time spent easing in and braking is made up by a slightly quicker stride in between, so nothing that counts on a walk's length
-// changes (the turn clock, the computer guests' pace, a Co-op table's walkMsPerRoom).
+// guest who must first turn right round). The time spent easing in and braking is made up by a slightly quicker stride in
+// between, so nothing that counts on a walk's length changes (the turn clock, the computer guests' pace, a Co-op table's
+// walkMsPerRoom).
 //
 // Standing still, a guest turns (never jumps) to `facing` when something gives them one: src/manners.js.
 import { dampAngle, wrapAngle } from './smooth.js';

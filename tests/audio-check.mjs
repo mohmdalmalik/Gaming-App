@@ -284,7 +284,9 @@ await page.click('#btn-begin');
 await waitFor(() => window.__audio.state().playing.includes('game'), null, 30000);
 check(true, 'practice: the night music');
 await ev(() => window.__game.noticeOpen() && window.__game.clickNotice());
-// open a door and walk into the new room
+// open a door and walk into the new room (once the door's and the steps' sounds are unpacked: nobody opens a door in the
+// first tenth of a second of a match, and a sound that is not ready yet is left out, never late)
+await settle(page, () => { const d = window.__audio.state().decoded; return d.includes('sfx-doorOpen.mp3') && d.includes('sfx-steps.mp3'); }, null, 30000);
 const door = await ev(() => window.__game.closedDoors().find(d => !d.jammed)?.id);
 if (door) {
   await ev(id => window.__game.openDoor(id), door);

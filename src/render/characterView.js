@@ -32,6 +32,7 @@ const GESTURES = {
   cheer: { secs: 0.7, at: t => ({ lean: -0.05 * bump(t, 0, 0.7), nod: -0.12 * bump(t, 0, 0.7), step: 0, hop: 0.13 * bump(t, 0.05, 0.4) + 0.04 * bump(t, 0.4, 0.65) }) },
   nod: { secs: 0.8, at: t => ({ lean: 0.05 * bump(t, 0, 0.8), nod: 0.22 * bump(t, 0, 0.38) + 0.14 * bump(t, 0.38, 0.75), step: 0, hop: 0 }) },
 };
+const CHEST = 1.02;           // a guest lying down: how far their chest is from their feet (m)
 const HEAD_TURN = 1.05;      // how far a head turns off the shoulders (rad); something further round than BEHIND is not looked at
 const BEHIND = 2.3;
 const _delta = new THREE.Quaternion(), _euler = new THREE.Euler();
@@ -349,15 +350,16 @@ export function createCharacterView(playerDef, cfg, scene) {
     }
   }
 
-  // Blood pool, revealed on death.
-  const bloodMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#6b0f12'), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
-  const blood = new THREE.Group();
-  for (const [bx, bz, r] of [[0, 0.15, 0.5], [0.28, 0.35, 0.28], [-0.22, 0.45, 0.22]]) {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 16), bloodMat);
-    disc.rotation.x = -Math.PI / 2;
-    disc.position.set(bx, 0.03, bz);
-    blood.add(disc);
+  // The pool under a guest who has died: one rounded blot below the chest (they fall on their back, so behind their feet).
+  // It spreads slowly once they lie there.
+  const bloodGeo = new THREE.CircleGeometry(0.62, 40);
+  bloodGeo.rotateX(-Math.PI / 2);
+  for (let i = 1, p = bloodGeo.attributes.position; i < p.count; i++) {
+    const a = Math.atan2(p.getZ(i), p.getX(i)), k = 0.88 + 0.09 * Math.sin(3 * a + 1.1) + 0.06 * Math.sin(5 * a + 2.6);
+    p.setXYZ(i, p.getX(i) * k, 0, p.getZ(i) * k * 1.1);
   }
+  const blood = new THREE.Mesh(bloodGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color('#5c0c10'), transparent: true, opacity: 0.88, depthWrite: false, toneMapped: false }));
+  blood.position.set(0.06, 0.03, -CHEST);
   blood.visible = false;
   group.add(blood);
 
@@ -375,12 +377,14 @@ export function createCharacterView(playerDef, cfg, scene) {
   const want = { yaw: 0, dip: 0 }, now = { yaw: 0, dip: 0, lean: 0, roll: 0 };
   const sp = { yaw: { v: 0 }, dip: { v: 0 }, lean: { v: 0 }, roll: { v: 0 } };
   let lastPace = 0, gesture = null;
-  let fall = 1, seen = false;       // a death: how far the fall has gone; whether this figure has been drawn alive yet
+  let fall = 1, spread = 1, seen = false;       // a death: how far the fall has gone, and the pool; whether this figure has been drawn alive yet
   function layDown() {
     const k = fall * fall, thud = fall > 0.78 ? Math.sin((fall - 0.78) / 0.22 * Math.PI) * 0.05 : 0;       // (they topple, gathering speed, and settle)
     body.rotation.set(-Math.PI / 2 * Math.min(1, k * 1.55) + thud, 0, 0.15 * k);
     body.position.set(0, 0.12 * Math.min(1, k * 1.55), 0);
-    blood.scale.setScalar(fall >= 1 ? 1 : Math.max(0.01, (fall - 0.6) / 0.4));
+    blood.scale.setScalar(Math.max(0.01, 1 - (1 - spread) ** 3));
+    shadow.position.z = -CHEST * 0.85 * k;                    // (its shadow goes down with it)
+    shadow.scale.set(0.95 + 0.25 * k, 1, 0.95 + 1.2 * k);
   }
   const bones = new Map();      // bone -> { base, set }
   function turnBone(bone, x, y) {
@@ -462,8 +466,7 @@ export function createCharacterView(playerDef, cfg, scene) {
       dropPlaceholder();
       scene.remove(group);
       // (the shadow, the box figure's colours and the shared geometries are shared by every view: kept)
-      ringMat.dispose(); edgeMat.dispose(); lightMat.dispose(); marker.material.dispose(); bloodMat.dispose();
-      for (const d of blood.children) d.geometry.dispose();
+      ringMat.dispose(); edgeMat.dispose(); lightMat.dispose(); marker.material.dispose(); blood.material.dispose(); bloodGeo.dispose();
       if (ownGltf) ownGltf.traverse(o => { if (o.isMesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose()); } });
     },
     // Test/debug hook: what the animation is doing (stride in use, walk weight, walk phase 0..1).
@@ -523,13 +526,12 @@ export function createCharacterView(playerDef, cfg, scene) {
       dead = v;
       if (was !== v) {
         gesture = null; now.lean = now.roll = 0; sp.lean.v = sp.roll.v = 0;
-        fall = v && seen && !reducedMotion() ? 0 : 1;
+        fall = spread = v && seen && !reducedMotion() ? 0 : 1;
       }
       drawFront();
       blood.visible = v;
       ring.visible = !v;
       marker.visible = false;
-      shadow.scale.set(v ? 1.5 : 0.95, 1, v ? 1.15 : 0.95);
       if (useModel && v) {
         walkW = 0;
         if (walkAction) walkAction.setEffectiveWeight(0);
@@ -542,14 +544,19 @@ export function createCharacterView(playerDef, cfg, scene) {
       } else if (was !== v) {
         body.rotation.set(0, 0, 0);
         body.position.set(0, 0, 0);
-        blood.scale.setScalar(1);
+        shadow.position.z = 0;
+        shadow.scale.set(0.95, 1, 0.95);
       }
     },
     update(mover, dt) {
       group.position.set(mover.x, 0, mover.z);
       if (dead) {
         group.rotation.y = mover.heading;
-        if (fall < 1) { fall = Math.min(1, fall + dt / 0.75); layDown(); }
+        if (spread < 1) {
+          fall = Math.min(1, fall + dt / 0.75);
+          if (fall > 0.85) spread = Math.min(1, spread + dt / 2.6);
+          layDown();
+        }
         return;
       }
       seen = true;

@@ -283,6 +283,9 @@ function trackDressing(promise) {
   promise.catch(err => console.warn('room dressing failed:', err && err.message))
     .finally(() => { dressing.delete(promise); if (!dressing.size) dressingDone = true; });
 }
+// One room's model put in place, and its shaders built (a model that came late the same: src/render/roomDressing.js).
+const dress = v => dressRoom(v, floor, cfg, { standing: () => roomViews.get(v.room.id) === v, onLate: () => { v.apply(); view.compile(); } })
+  .then(done => { if (done) view.compile(); });
 const doorways = createDoorwayViews(floor, cfg, view.scene, {
   isLocked: id => !!state?.lockedRooms?.has(id),
   // a locked door stands open for the active guest while they are inside that room (the way out)
@@ -327,7 +330,7 @@ function releaseHotel() {
   if (!holdHotel) return;
   holdHotel = false;
   castCharacters();
-  for (const v of roomViews.values()) trackDressing(dressRoom(v, floor, cfg).then(done => { if (done) view.compile(); }));
+  for (const v of roomViews.values()) trackDressing(dress(v));
   syncViews(false);
 }
 if (!holdHotel) castCharacters();
@@ -603,7 +606,7 @@ function syncViews(animate) {
     if (roomViews.has(room.id)) continue;
     const v = addRoomView(roomViews, room, cfg, view.scene, { animate });
     if (holdHotel) continue;
-    const dressed = dressRoom(v, floor, cfg).then(done => { if (done) view.compile(); });
+    const dressed = dress(v);
     // A room just opened waits under its mist until its model is in (at most 3 s: on a very slow network the
     // stand-in rises after that), so no beige stand-in walls rise and pop into the real room (src/render/roomView.js
     // hold). A model already loaded this visit is in at once: no wait. Only the picture waits, never the turn.
@@ -1794,6 +1797,7 @@ function resetWorld(net = null) {
   inActionPhase = PRACTICE;
   fan.reset();
   fog.reset();
+  manners.reset();
   discovery.refresh();
   syncViews(false);
   rig.setFocus(...followPoint(), true);

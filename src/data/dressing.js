@@ -16,7 +16,10 @@ export const roomDressings = {
     model: 'lobby/lobby.glb',
     light: 'lobby/lobby-light.jpg',
     floorLight: 'lobby/lobby-floor-light.jpg',
-    exposure: 0.62,
+    exposure: 0.72,
+    // The model's mahogany was painted far darker than the walnut of every room built after it (the wall tops nearly
+    // black): its wall parts' wood (red below `below`, linear) times `gain` plus `lift`, as the model loads.
+    wood: { below: 0.16, gain: [1.5, 1.9, 2.2], lift: [0.045, 0.02, 0.014] },
     // Lamp lights: which of the room's mood-light indices (from mood.lights in hotel.js) sit
     // low by a lamp rather than up at the ceiling, and how warm/bright each is. Index 0 is the
     // ceiling fill and is left alone.
@@ -32,11 +35,16 @@ export const roomDressings = {
 // lowered to 72% of their old exposure on 21 Oct 2026 (the owner chose darker dark rooms, the graphics review's
 // option b; 0.42, 0.52, 0.44, 0.82, 0.43 before): clearly darker than a lit room, the guests (lit apart from the
 // rooms), the furniture and the red eyes still read. At 60% the shelves and carts at the edges went nearly black.
+// The lit rooms went up by about a third on 23 Dec 2026 (graphics round 3: the light beside a lamp now rolls off softly
+// instead of burning out, src/render/xray.js, so a room can be brighter as a whole); the ones with a pale floor and the corridors by less.
+// Before: lounge 0.77, ballroom 0.64, grandCorridor 0.66, switchboard 0.62, dining 0.52, library 0.72, kitchen 0.5,
+// corridorE and W 0.58, corridorN, corridorS and cornerCorridor 0.55, cloakroom 0.61, infirmary1 0.51, infirmary2 0.49,
+// linenStore1 and 2 0.52, suite416 0.7, exit 0.5, the lobby 0.62.
 export const BAKED_TILES = {
-  lounge: 0.77, ballroom: 0.64, grandCorridor: 0.66, switchboard: 0.62, dining: 0.52, library: 0.72,
-  kitchen: 0.5, serviceCorridor: 0.3, storage: 0.37, corridorE: 0.58, corridorW: 0.58, corridorN: 0.55,
-  corridorS: 0.55, stairs: 0.32, backCorridor: 0.59, cloakroom: 0.61, cornerCorridor: 0.55, infirmary1: 0.51,
-  infirmary2: 0.49, linenStore1: 0.52, linenStore2: 0.52, suite416: 0.7, housekeeping: 0.31, exit: 0.5,
+  lounge: 1.02, ballroom: 0.8, grandCorridor: 0.74, switchboard: 0.84, dining: 0.72, library: 0.96,
+  kitchen: 0.6, serviceCorridor: 0.3, storage: 0.37, corridorE: 0.66, corridorW: 0.66, corridorN: 0.63,
+  corridorS: 0.63, stairs: 0.32, backCorridor: 0.59, cloakroom: 0.82, cornerCorridor: 0.63, infirmary1: 0.6,
+  infirmary2: 0.58, linenStore1: 0.62, linenStore2: 0.62, suite416: 0.88, housekeeping: 0.31, exit: 0.62,
 };
 // A room's own floor (graphics round 2, 18 Nov 2026): one square picture laid over the whole tile, north at the
 // top, in place of the shared stone-and-red-rug floor, so every room reads as its own place at a glance and the

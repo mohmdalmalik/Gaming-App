@@ -69,7 +69,7 @@ function loadAssets(spec) {
   if (!cache.has(k)) {
     // Two light maps: one atlas for walls and furniture, and a sharper one of its own for the
     // floor and rugs (mapped straight down), since the floor is most of what you look at.
-    cache.set(k, Promise.all([
+    const loading = Promise.all([
       new GLTFLoader().loadAsync(BASE + spec.model),
       loadTexture(BASE + spec.light),
       loadTexture(BASE + spec.floorLight),
@@ -81,13 +81,29 @@ function loadAssets(spec) {
         tex.anisotropy = 4;
       }
       return { gltf, light, floorLight };
-    }));
+    });
+    cache.set(k, loading);
+    loading.catch(() => { if (cache.get(k) === loading) cache.delete(k); });      // (not kept: the next try asks again)
   }
   return cache.get(k);
 }
 
+// The lobby's wood, a little lighter (`wood` in src/data/dressing.js): the vertex colours of its wall parts, once per download.
+const lifted = new WeakSet();
+function liftWood(gltf, wood) {
+  if (!wood || lifted.has(gltf)) return;
+  lifted.add(gltf);
+  gltf.scene.traverse(o => {
+    const c = o.isMesh && o.material.name === 'vc' && /^W_/.test(o.name || o.parent?.name) && o.geometry.attributes.color;
+    if (!c) return;
+    for (let i = 0; i < c.count; i++) if (c.getX(i) < wood.below) c.setXYZ(i, ...[c.getX(i), c.getY(i), c.getZ(i)].map((v, k) => v * wood.gain[k] + wood.lift[k]));
+    c.needsUpdate = true;
+  });
+}
+
 export async function dressBaked(view, spec, cfg) {
   const { gltf, light, floorLight } = await loadAssets(spec);
+  liftWood(gltf, spec.wood);
 
   const intensity = LM_SCALE * Math.PI * (spec.exposure ?? 1);
   const mats = new Map();
@@ -189,7 +205,7 @@ function sharedAlbedo(path) {
       t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
       return t;
-    });
+    }, e => { albedo = null; throw e; });
   }
   return albedo;
 }
